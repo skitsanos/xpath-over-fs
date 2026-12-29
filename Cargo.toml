@@ -30,7 +30,7 @@ libc = { version = "0.2", optional = true }
 [dev-dependencies]
 grep-regex = "0.1.15"
 grep-searcher = "0.1.18"
-jsonschema = { version = "0.67", default-features = false }
+jsonschema = { version = "0.68", default-features = false }
 tempfile = "3"
 
 [[bench]]
