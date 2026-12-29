@@ -78,7 +78,7 @@ For example, an unreadable folder can match `//directory[not(*)]` because the de
 
 The skill calls the CLI directly. For a one-off aggregate, `xfsq --strict --json` returns the typed answer in one invocation. For a small folder where the user needs the names anyway, list it directly.
 
-With an [MCP host](mcp.md), use `fs_describe` to find approved workspace IDs and limits. Validate unfamiliar expressions with `fs_validate`. For a known question, call `fs_query` directly. Pass only the cursor for each additional page. Report a complete answer only after `complete=true`. On error, discard earlier pages. A denied workspace requires the host's help.
+With an [MCP host](mcp.md), use `fs_describe` to find approved workspace IDs, limits and any `excluded_names`. Mention excluded names when they could change the answer, such as whether a folder is empty. Validate unfamiliar expressions with `fs_validate`. For a known question, call `fs_query` directly. Several questions can be sent at once and are answered in turn. Pass only the cursor for each additional page. Report a complete answer only after `complete=true`. On error, discard earlier pages. A denied workspace requires the host's help.
 
 In the [measured examples](agent-qualification.md), a warm MCP count over a deep tree needed one call and 289 returned bytes. Listing all 128 directories returned 87,406 bytes. For two PDF folders, a one-node page size meant two calls and 948 bytes against 230 bytes for seven listings. Use larger pages when the host permits. The four setup calls in the cold runs added 13,389 bytes. Avoid repeating discovery and validation for each known query.
 

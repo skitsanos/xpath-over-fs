@@ -7,7 +7,7 @@ cargo install --locked --features mcp --path .
 xfsq-mcp --workspace collection /srv/collection --workspace projects /srv/data --limit page_size=50
 ```
 
-The second command waits for a client on stdin. Usually the host starts a private process for one trusted local client. Adapt the executable and directory paths to the host. For hosts with an `mcpServers` configuration, an example entry is
+The second command waits for a client on stdin. Run `xfsq-mcp --help` for the options and accepted limits. Usually the host starts a private process for one trusted local client. Adapt the executable and directory paths to the host. For hosts with an `mcpServers` configuration, an example entry is
 
 ```json
 {
@@ -22,7 +22,7 @@ The second command waits for a client on stdin. Usually the host starts a privat
 
 ## Compatibility
 
-Version 0.5.0 supports [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) only. Tested with Python `mcp==2.4.1` using [the installed binaries](../scripts/agent_check.py). Clients requiring the legacy `initialize` handshake cannot use this server. The [CLI skill](../skills/xfsq/SKILL.md) works independently.
+Version 0.5.0 supports [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) only. Tested with Python `mcp==2.4.1` using [the installed binaries](../scripts/agent_check.py). Clients requiring the legacy `initialize` handshake cannot use this server. The 0.5.0 download predates `--exclude`, `--help`, waiting queries and limits above the defaults. Build from this checkout to use them. The [CLI skill](../skills/xfsq/SKILL.md) works independently.
 
 The optional Rust SDK `rmcp` 3.17.1 supplies protocol models, metadata parsing, discovery and structured tool results. The adapter owns [stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) framing to bound reads before parsing and to control the lifetime of each evaluation. Send one UTF-8 JSON-RPC 2.0 message per line. Supply the version, client info and capabilities under `params._meta` on each request. Use unique signed integer or string IDs up to 128 serialized bytes. Stdout carries only protocol messages. Keep draining stdout. Optional `--metrics` writes query counters to stderr.
 
@@ -30,7 +30,7 @@ Use `server/discover`, `ping` and `tools/list` for discovery and health checks. 
 
 | Name | Arguments | Behavior |
 |---|---|---|
-| `fs_describe` | `{}` | Returns the profile, examples, exclusions, workspace IDs and effective limits from memory. |
+| `fs_describe` | `{}` | Returns the profile, examples, exclusions, workspace IDs, host-excluded names and effective limits from memory. |
 | `fs_validate` | `{"xpath":"count(//file)"}` | Compiles the entire expression without touching a workspace. Success returns `{"valid":true,"version":1}`. |
 | `fs_query` | `workspace` and `xpath`, optionally `max_depth`, `max_entries`, `page_size` | Evaluates against fresh state. Supply only `cursor` to fetch the next owned page. |
 
@@ -78,25 +78,32 @@ Calling `fs_validate` with `{"xpath":"//file/text()"}` yields `isError=true` and
 
 ## Workspaces and isolation
 
-Configure 1–32 unique IDs of 1–64 ASCII letters, digits, underscores or hyphens. Use direct absolute directories. Avoid `..`, symlinked ancestors (including `/tmp` on some Macs), junctions, Windows reparse points, UNC and device paths. Invalid configuration exits with status 2. The CLI and library still allow explicitly selected directory links.
+Configure 1–32 unique IDs of 1–64 ASCII letters, digits, underscores or hyphens. Use direct absolute directories. Avoid `..`, symlinked ancestors (including `/tmp` on some Macs), junctions, Windows reparse points, UNC and device paths. Invalid configuration exits with status 2 and names the workspace and the reason on stderr, without the absolute path. One unusable folder stops the server, so a missing drive cannot go unnoticed. The CLI and library still allow explicitly selected directory links.
 
 At startup the server checks each component without following links and keeps a directory handle open. Before each fresh evaluation the worker repeats the component checks and compares the directory identity. Descendant links are opaque. Hidden and ignored entries remain visible. Successful paths are workspace-relative. Treat names as untrusted data.
+
+**Exclude names.** Repeat `--exclude NAME` to hide entries with that exact name at every depth, with everything below them, in every workspace. Use it for bulky folders such as `node_modules` and for folders the server may not read, because one unreadable folder fails any query that reaches it. Excluded entries are never read or counted. Up to 32 names and 1,024 bytes are allowed. Callers cannot change the list. `fs_describe` reports it as `excluded_names`, since a hidden child can make a folder look empty.
+
+```sh
+xfsq-mcp --workspace projects /srv/data --exclude node_modules --exclude .git --limit max_entries=1000000 --limit timeout_ms=30000 --limit worker_bytes=1073741824
+```
 
 **Expose only approved trees.** Path checks cannot prevent replacement during a scan. Use host filesystem isolation and least privilege for mutable or untrusted trees. Client metadata is self-reported. Never share a process across trust boundaries. Stop the process to revoke access, discard all continuations or change roots and limits. Restart with the new policy. Changing files on disk alone does not revoke already computed answers.
 
 ## Budgets
 
-Each `--limit NAME=N` can lower a ceiling. Defaults equal the compiled ceilings. Minimum is one except where indicated. Callers may only reduce depth and entry budgets (both allow zero) and page size.
+The host sets each limit with `--limit NAME=N`. Three can go above their defaults for large folders. The rest can only be lowered. Minimum is one except where indicated. Callers may only reduce depth and entry budgets (both allow zero) and page size.
 
-| Name | Ceiling | Unit or meaning |
+| Name | Default | Unit or meaning |
 |---|---:|---|
 | `request_bytes` | 65,536 | Incoming line including LF, minimum 512 |
 | `query_bytes` | 8,192 | UTF-8 expression bytes |
 | `max_depth` | 256 | Root depth zero, minimum zero |
-| `max_entries` | 50,000 | Discovered entries including the root |
-| `timeout_ms` | 5,000 | Fresh query deadline including worker launch |
+| `max_entries` | 50,000 | Discovered entries including the root, up to 10,000,000 |
+| `timeout_ms` | 5,000 | Deadline of a running query including worker launch, up to 600,000 |
 | `concurrency` | 1 | Active fresh evaluations |
-| `worker_bytes` | 134,217,728 | Live Rust heap in a worker, minimum 1 MiB |
+| `queue` | 8 | Queries waiting for their turn, minimum zero |
+| `worker_bytes` | 134,217,728 | Live Rust heap in a worker, 1 MiB to 2 GiB |
 | `max_results` | 10,000 | Nodes before paging |
 | `page_size` | 256 | Nodes per page |
 | `response_bytes` | 65,536 | Encoded reply including LF, minimum 16,384 |
@@ -104,7 +111,9 @@ Each `--limit NAME=N` can lower a ceiling. Defaults equal the compiled ceilings.
 | `cursors` | 16 | Outstanding continuations |
 | `ttl_ms` | 60,000 | Lifetime from first page, never extended |
 
-A fresh query runs the library in an isolated child of the same executable. The heap budget covers intermediate evaluator allocations. It excludes stacks, process overhead and the supervisor. Apply host limits for a whole-process memory ceiling. A supervisor deadline and worker watchdog bound execution. [Cancel](https://modelcontextprotocol.io/specification/2026-07-28/basic/utilities/cancellation) an active request with `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`. The supervisor kills and reaps the worker without replying to the cancelled request. Close stdin for shutdown.
+Raise the three together. On Apple Silicon, `count(//file)` over one million files took 0.4 seconds and under 1 MiB of heap. Queries that keep every entry, such as finding folders by their children, needed 260 to 319 MiB and exceeded the default heap. Summing one million sizes took 7 seconds. Check the client's own tool timeout too.
+
+A fresh query runs the library in an isolated child of the same executable. The heap budget covers intermediate evaluator allocations. It excludes stacks, process overhead and the supervisor. Apply host limits for a whole-process memory ceiling. A supervisor deadline and worker watchdog bound execution. [Cancel](https://modelcontextprotocol.io/specification/2026-07-28/basic/utilities/cancellation) an active or waiting request with `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`. The supervisor kills and reaps the worker or drops the waiting query without replying to the cancelled request. Simultaneous queries run one at a time in arrival order, each with its own full deadline. Close stdin for shutdown.
 
 Only a successful strict evaluation can produce pages. The worker checks every item before returning anything, allowing for both typed and escaped copies and 1 KiB of framing. The supervisor checks the final encoded line. Append pages in order until `complete=true`. Single-use random cursors bind the remaining pages to the original client, workspace, query and process policy. Continuations check authorization in memory and never rescan. Empty sets, scalars and final pages have no cursor. Discard incomplete answers on failure.
 
@@ -113,5 +122,6 @@ Only a successful strict evaluation can produce pages. The worker checks every i
 Malformed requests, unsupported versions (`-32022`), unknown methods (`-32601`) and unknown tools (`-32602`) use JSON-RPC errors. Tool failures set `isError=true`, with only `version` and `error` in the structured payload. See [shared results and diagnostics](json.md). MCP always fails on access errors. It never skips entries, accepts root paths, searches file contents or performs writes.
 
 - Correct arguments or select an approved ID for `input`, `query_limit` or `workspace`.
-- Restart a query after `cursor`. Wait for an active evaluation before retrying `busy`.
+- Restart a query after `cursor`. `busy` means the queue is full. Wait for an answer before retrying.
+- For `entry_limit`, `timeout` or `worker` on a large folder, ask the host to exclude names or raise the limits. For `io` on an unreadable folder, ask the host to exclude it.
 - Narrow the query for `timeout`, `worker` (including heap exhaustion), `result_limit`, `retention_limit` or `response_limit`. A smaller page cannot rescue an oversized item or an over-budget traversal.

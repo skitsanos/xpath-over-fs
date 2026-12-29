@@ -2,7 +2,7 @@
 use crate::{
     ALLOCATOR, Event, Fault, fault,
     pages::{self, Pages},
-    policy::{self, Binding, Limits},
+    policy::{self, Limits, Policy},
     tools,
 };
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,7 @@ use xpath_over_fs::{QueryLimits, QueryOptions, structured};
 struct Job {
     identity: file_id::FileId,
     limits: Limits,
+    exclude: Vec<String>,
     xpath: String,
 }
 
@@ -33,7 +34,7 @@ fn execute(job: Job, root: &Path) -> Result<Answer, Fault> {
         .set_limit(limits.worker_bytes)
         .map_err(|_| fault("worker"))?;
     let query = tools::compile(&job.xpath)?;
-    if policy::inspect(root) != Some(job.identity) {
+    if policy::inspect(root) != Ok(job.identity) {
         return Err(fault("workspace"));
     }
     let options = QueryOptions {
@@ -41,6 +42,7 @@ fn execute(job: Job, root: &Path) -> Result<Answer, Fault> {
             max_depth: Some(limits.max_depth),
             max_entries: Some(limits.max_entries),
         },
+        exclude: job.exclude.into_iter().map(Into::into).collect(),
         ..Default::default()
     };
     let report = structured::evaluate(&query, root, &options).map_err(|e| json!(e))?;
@@ -64,10 +66,17 @@ pub fn run(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub struct Active {
+/// An authorized query, running or waiting for its turn.
+pub struct Query {
     pub id: Value,
     pub client: String,
     pub workspace: String,
+    pub xpath: String,
+    pub limits: Limits,
+}
+
+pub struct Active {
+    pub query: Query,
     pub deadline: Instant,
     pub serial: u64,
     child: Child,
@@ -82,30 +91,28 @@ impl Drop for Active {
 
 impl Active {
     pub fn spawn(
-        id: Value,
-        client: String,
-        workspace: &str,
+        query: Query,
+        policy: &Policy,
         serial: u64,
-        job: Request<'_>,
         tx: SyncSender<Event>,
     ) -> io::Result<Self> {
-        let deadline = Instant::now() + Duration::from_millis(job.limits.timeout_ms as u64);
+        let binding = &policy.roots[&query.workspace];
+        let deadline = Instant::now() + Duration::from_millis(query.limits.timeout_ms as u64);
         let payload = serde_json::to_vec(&Job {
-            identity: job.binding.identity,
-            limits: job.limits,
-            xpath: job.xpath.into(),
+            identity: binding.identity,
+            limits: query.limits,
+            exclude: policy.exclude.clone(),
+            xpath: query.xpath.clone(),
         })?;
         let child = Command::new(std::env::current_exe()?)
             .arg("--worker")
-            .arg(&job.binding.path)
+            .arg(&binding.path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
         let mut active = Self {
-            id,
-            client,
-            workspace: workspace.into(),
+            query,
             serial,
             deadline,
             child,
@@ -126,10 +133,4 @@ impl Active {
         })?;
         Ok(active)
     }
-}
-
-pub struct Request<'a> {
-    pub binding: &'a Binding,
-    pub xpath: &'a str,
-    pub limits: Limits,
 }

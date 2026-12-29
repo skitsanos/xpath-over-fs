@@ -142,7 +142,7 @@ mod tests {
         let limits = Limits {
             page_size: 1,
             response_bytes: 16384,
-            ..Limits::MAX
+            ..Limits::DEFAULT
         };
         let result = json!({"type":"nodes","value":[{"type":"document"},
             {"type":"entry","kind":"file","path":"x".repeat(9000),"depth":1}]});

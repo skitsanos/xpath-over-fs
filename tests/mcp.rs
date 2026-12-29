@@ -3,6 +3,8 @@
 #[path = "mcp/bounds.rs"]
 mod bounds;
 mod common;
+#[path = "mcp/host.rs"]
+mod host;
 
 use common::Reference;
 use serde_json::{Value, json};
@@ -44,12 +46,14 @@ struct Client {
 
 impl Client {
     fn new(root: &Path, limits: &[&str]) -> Self {
+        let args: Vec<_> = limits.iter().flat_map(|l| ["--limit", l]).collect();
+        Self::with_args(root, &args)
+    }
+
+    fn with_args(root: &Path, args: &[&str]) -> Self {
         let root = real(root);
-        let mut cmd = launch(&root);
-        for limit in limits {
-            cmd.args(["--limit", limit]);
-        }
-        let mut child = cmd
+        let mut child = launch(&root)
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

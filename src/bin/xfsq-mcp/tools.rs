@@ -12,7 +12,7 @@ pub fn describe(policy: &Policy) -> Value {
     json!({
         "version":1,"profile":"filesystem-xpath-1.0",
         "workspaces":policy.roots.keys().collect::<Vec<_>>(),
-        "limits":policy.limits,"node_kinds":ENTRY_KINDS,"attributes":ATTRIBUTE_NAMES,
+        "excluded_names":policy.exclude,"limits":policy.limits,"node_kinds":ENTRY_KINDS,"attributes":ATTRIBUTE_NAMES,
         "functions":function_names().collect::<Vec<_>>(),
         "axes":["self","child","attribute","descendant","descendant-or-self","following-sibling",
                 "parent","ancestor","ancestor-or-self","preceding-sibling"],
@@ -60,6 +60,7 @@ pub fn list(policy: &Policy) -> Value {
         json!({"version":{"const":1},"profile":{"type":"string"},"limits":{"type":"object"}});
     for key in [
         "workspaces",
+        "excluded_names",
         "node_kinds",
         "attributes",
         "functions",
@@ -86,9 +87,16 @@ pub fn list(policy: &Policy) -> Value {
         &defs,
     );
     let l = policy.limits;
+    // Without this hint a hidden child could make a folder look empty.
+    let description = if policy.exclude.is_empty() {
+        "Run strict metadata XPath in one configured workspace. Continue with the cursor alone."
+    } else {
+        "Run strict metadata XPath in one configured workspace. Continue with the cursor alone. \
+         The host hides some names, listed as excluded_names by fs_describe."
+    };
     let query = tool(
         "fs_query",
-        "Run strict metadata XPath in one configured workspace. Continue with the cursor alone.",
+        description,
         json!({"type":"object","properties":{
             "workspace":{"type":"string","minLength":1,"maxLength":64},"xpath":xpath,
             "max_entries":{"type":"integer","minimum":0,"maximum":l.max_entries},

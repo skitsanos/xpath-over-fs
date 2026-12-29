@@ -124,6 +124,11 @@ async def verify(base):
             raw = subprocess.check_output([CLI, "--json", "--strict", "--", base / "data", expr])
             assert await query(client, "data", expr) == json.loads(raw)["result"], expr
         await check_cookbook(client, cookbook)
+        # Agents often ask several questions at once. Each must get its own answer.
+        together = [(ws, xpath) for ws in ("data", "collection") for xpath in ("count(//file)", "//file", "'x'")]
+        answers = await asyncio.gather(*(query(client, *case) for case in together))
+        for case, answer in zip(together, answers, strict=True):
+            assert answer == await query(client, *case), case
         pdf = await query(client, "collection", cookbook[0][1][-1])
         assert [e["path"] for e in pdf["value"]] == ["reports/2025", "reports/2026"]
         assert (await query(client, "collection", cookbook[1][1][-1]))["value"] == 3

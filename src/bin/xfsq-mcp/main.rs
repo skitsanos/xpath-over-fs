@@ -6,14 +6,15 @@ mod protocol;
 mod tools;
 mod worker;
 
-use policy::Policy;
+use policy::{Policy, Startup};
 use protocol::{Request, send, tool_result};
 use serde_json::{Value, json};
-use std::io;
+use std::collections::VecDeque;
+use std::io::{self, Write};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use tools::Action;
-use worker::{Active, Answer};
+use worker::{Active, Answer, Query};
 
 #[global_allocator]
 static ALLOCATOR: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, usize::MAX);
@@ -24,7 +25,7 @@ fn fault(code: &str) -> Fault {
         "input" => "Invalid tool arguments or a limit exceeds host policy",
         "workspace" => "Workspace unavailable or changed",
         "cursor" => "Cursor expired, invalid or already used",
-        "busy" => "A query is already running",
+        "busy" => "Too many queries are waiting",
         "timeout" => "Execution deadline exceeded",
         "worker" => "Query worker failed or exhausted its heap budget",
         "query_limit" => "XPath byte limit exceeded",
@@ -57,14 +58,26 @@ fn serve(policy: Policy) -> io::Result<()> {
     })?;
     let mut store = pages::Store::default();
     let mut active: Option<Active> = None;
+    let mut waiting: VecDeque<Query> = VecDeque::new();
     let mut serial = 0;
     loop {
+        // One worker at a time, in arrival order. The deadline starts here.
+        while active.is_none()
+            && let Some(query) = waiting.pop_front()
+        {
+            serial += 1;
+            let id = query.id.clone();
+            match Active::spawn(query, &policy, serial, tx.clone()) {
+                Ok(task) => active = Some(task),
+                Err(_) => send(tool_result(&id, Err(fault("worker"))), &policy)?,
+            }
+        }
         store.expire();
         let mut wait = Duration::from_millis(250);
         if let Some(task) = &active {
             let left = task.deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                let id = task.id.clone();
+                let id = task.query.id.clone();
                 active = None;
                 send(tool_result(&id, Err(fault("timeout"))), &policy)?;
                 continue;
@@ -84,29 +97,27 @@ fn serve(policy: Policy) -> io::Result<()> {
                     continue;
                 }
                 let task = active.take().unwrap();
-                if Instant::now() >= task.deadline {
-                    send(tool_result(&task.id, Err(fault("timeout"))), &policy)?;
-                    continue;
-                }
-                let answer = outcome.and_then(|data| {
-                    if policy.metrics {
-                        eprintln!("{}", data.metrics)
-                    }
-                    store.first(
-                        task.workspace.clone(),
-                        task.client.clone(),
-                        data.pages,
-                        &policy,
-                    )
-                });
-                send(tool_result(&task.id, answer), &policy)?;
+                let query = &task.query;
+                let answer = if Instant::now() >= task.deadline {
+                    Err(fault("timeout"))
+                } else {
+                    outcome.and_then(|data| {
+                        if policy.metrics {
+                            eprintln!("{}", data.metrics)
+                        }
+                        let (workspace, client) = (query.workspace.clone(), query.client.clone());
+                        store.first(workspace, client, data.pages, &policy)
+                    })
+                };
+                send(tool_result(&query.id, answer), &policy)?;
                 continue;
             }
         };
         let response = match protocol::dispatch(&frame, &policy) {
             Request::Ignore => continue,
             Request::Cancel(id) => {
-                if active.as_ref().is_some_and(|t| &t.id == id) {
+                waiting.retain(|query| &query.id != id);
+                if active.as_ref().is_some_and(|t| &t.query.id == id) {
                     active = None
                 }
                 continue;
@@ -116,22 +127,20 @@ fn serve(policy: Policy) -> io::Result<()> {
                 let answer = match action {
                     Action::Answer(value) => Ok(value),
                     Action::Resume(token) => store.resume(token, &client, &policy),
-                    Action::Query(..) if active.is_some() => Err(fault("busy")),
+                    Action::Query(..)
+                        if active.is_some() && waiting.len() >= policy.limits.queue =>
+                    {
+                        Err(fault("busy"))
+                    }
                     Action::Query(workspace, xpath, limits) => {
-                        serial += 1;
-                        let job = worker::Request {
-                            binding: &policy.roots[workspace],
-                            xpath,
+                        waiting.push_back(Query {
+                            id,
+                            client,
+                            workspace: workspace.into(),
+                            xpath: xpath.into(),
                             limits,
-                        };
-                        match Active::spawn(id.clone(), client, workspace, serial, job, tx.clone())
-                        {
-                            Ok(task) => {
-                                active = Some(task);
-                                continue;
-                            }
-                            Err(_) => Err(fault("worker")),
-                        }
+                        });
+                        continue;
                     }
                 };
                 tool_result(&id, answer)
@@ -153,11 +162,18 @@ fn main() -> std::process::ExitCode {
             std::process::ExitCode::FAILURE
         };
     }
-    let Some(policy) = Policy::parse(args) else {
-        eprintln!(
-            "Invalid workspace or limit. Usage: xfsq-mcp --workspace ID ABSOLUTE_DIRECTORY ... [--limit KEY=N] [--metrics]"
-        );
-        return 2.into();
+    let policy = match Policy::parse(args) {
+        Ok(Startup::Serve(policy)) => policy,
+        Ok(Startup::Print(text)) => {
+            return match io::stdout().write_all(text.as_bytes()) {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                Err(_) => std::process::ExitCode::FAILURE,
+            };
+        }
+        Err(reason) => {
+            eprintln!("xfsq-mcp: {reason}\nRun xfsq-mcp --help for usage.");
+            return 2.into();
+        }
     };
     match serve(policy) {
         Ok(()) => std::process::ExitCode::SUCCESS,

@@ -1,5 +1,7 @@
 use super::*;
 
+const SLOW: &str = "//file[following-sibling::file[@name='no-match']]";
+
 #[test]
 fn discovery_and_retention_limits() -> TestResult {
     let fixture = Reference::new()?;
@@ -84,9 +86,9 @@ fn cancellation_timeout_and_memory_pressure_leave_the_server_usable() -> TestRes
     for n in 0..1024 {
         fs::write(temp.path().join(format!("{n:04}.txt")), [])?;
     }
-    let source = "//file[following-sibling::file[@name='no-match']]";
+    let source = SLOW;
     let args = json!({"name":"fs_query","arguments":{"workspace":"data","xpath":source}});
-    let mut c = Client::new(temp.path(), &[]);
+    let mut c = Client::new(temp.path(), &["queue=0"]);
     c.send(frame(1, "tools/call", args.clone()));
     c.send(frame(2, "tools/call", args));
     c.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}));
@@ -107,6 +109,61 @@ fn cancellation_timeout_and_memory_pressure_leave_the_server_usable() -> TestRes
 }
 
 #[test]
+fn simultaneous_queries_wait_their_turn() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    for n in 0..1024 {
+        fs::write(temp.path().join(format!("{n:04}.txt")), [])?;
+    }
+    let query = |id, source: &str| {
+        let args = json!({"workspace":"data","xpath":source});
+        frame(
+            id,
+            "tools/call",
+            json!({"name":"fs_query","arguments":args}),
+        )
+    };
+    let cancel = |id: u32| json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}});
+    let mut c = Client::new(temp.path(), &["queue=3"]);
+    // Hold the worker until the cancellation, even on a fast release build.
+    let endless = "//file[following-sibling::file[following-sibling::file[@name='no-match']]]";
+    c.send(query(1, endless));
+    c.send(query(2, "count(//file)"));
+    c.send(query(3, "'cancelled while waiting'"));
+    c.send(query(4, "count(//directory)"));
+    c.send(query(5, "'one too many'"));
+    let refused = c.read();
+    assert_eq!(refused["id"], 5);
+    assert_eq!(
+        refused["result"]["structuredContent"]["error"]["code"],
+        "busy"
+    );
+    c.send(cancel(3));
+    c.send(cancel(1));
+    // The survivors run in arrival order. Cancelled requests get no reply.
+    for (id, value) in [(2, 1024.0), (4, 1.0)] {
+        let reply = c.read();
+        assert_eq!(reply["id"], id, "{reply}");
+        assert_eq!(
+            reply["result"]["structuredContent"]["result"]["value"],
+            value
+        );
+    }
+    // A timeout must release the next query with its own full deadline.
+    let mut timed = Client::new(temp.path(), &["timeout_ms=1"]);
+    timed.send(query(1, SLOW));
+    timed.send(query(2, SLOW));
+    for id in [1, 2] {
+        let reply = timed.read();
+        assert_eq!(reply["id"], id);
+        assert_eq!(
+            reply["result"]["structuredContent"]["error"]["code"],
+            "timeout"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 #[cfg(unix)]
 fn deny_redirected_components_and_compare_cli_access() -> TestResult {
     use std::os::unix::fs::{PermissionsExt, symlink};
@@ -120,7 +177,9 @@ fn deny_redirected_components_and_compare_cli_access() -> TestResult {
         let out = launch(path).output()?;
         assert_eq!(out.status.code(), Some(2));
         assert!(out.stdout.is_empty());
-        assert!(!String::from_utf8_lossy(&out.stderr).contains(base.to_str().unwrap()));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains(base.to_str().unwrap()));
+        assert!(stderr.contains("workspace \"data\": the path goes through a link"));
         assert!(
             Command::new(env!("CARGO_BIN_EXE_xfsq"))
                 .arg(path)
@@ -180,7 +239,9 @@ fn junction_root_and_ancestor_are_refused() -> TestResult {
             .success()
     );
     for path in [&link, &link.join("child")] {
-        assert_eq!(launch(path).output()?.status.code(), Some(2));
+        let out = launch(path).output()?;
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("the path goes through a link"));
         assert!(
             Command::new(env!("CARGO_BIN_EXE_xfsq"))
                 .arg(path)
