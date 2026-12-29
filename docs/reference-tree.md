@@ -134,11 +134,11 @@ For each invalid expression, supply an inaccessible root. Expect validation to w
 | `$root`, `//ns:file`, `fs:contains(., 'x')` | Unsupported variable, namespace or extension function |
 | `true() or matches('a', 'a')` or `ends-with('a', 'a')` | Unsupported function, even in a branch that would be skipped |
 
-For the following cases use a fresh copy of the reference tree per row. Inject the stated failure at the filesystem boundary so host permissions and timing cannot alter the outcome. Expect the first error with the named operation and native path, no further filesystem work and no partial results.
+For the following cases use a fresh copy of the reference tree per row. Inject the stated failure at the filesystem boundary so host permissions and timing cannot alter the outcome. Under the library's default policy, or `xfsq --strict`, expect the first error with the named operation and native path, no further filesystem work and no partial results.
 
 | Fault | XPath | Expected failure |
 |---|---|---|
 | Deny enumeration of `tests` | `//directory[not(*)]` | Directory read denied at `tests`. It must never qualify as empty |
 | Deny enumeration of `vendor/dep` | `//file` | Directory read denied at `vendor/dep`, even after earlier matches |
 | Remove `src/main.rs` after classification and before the first size lookup for that file | `sum(//file/@size)` | Metadata lookup reports missing `src/main.rs`, never a zero-byte sum |
-| Supply a symlink to `data` as the root instead of `data` itself | `/directory` | Root validation rejects the supplied link before enumeration |
+| Supply a symlink to `README.md` as the root instead of `data` | `/directory` | Root validation rejects the link's target before enumeration |

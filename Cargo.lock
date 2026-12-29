@@ -332,7 +332,7 @@ checksum = "82071f982dc57ea3755f450ac9db82add049233d3bbde11ea9a851955f204cce"
 
 [[package]]
 name = "xpath-over-fs"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "grep-regex",
  "grep-searcher",

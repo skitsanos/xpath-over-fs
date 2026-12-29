@@ -79,7 +79,7 @@ fn numeric_command_output_uses_xpath_zero_spelling() -> TestResult {
         ("count(//file[round(0.49999999999999994)])", "0"),
         ("substring('abc',1,0.49999999999999994)", ""),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_xpath-over-fs"))
+        let output = Command::new(env!("CARGO_BIN_EXE_xfsq"))
             .arg(&fixture.root)
             .arg(source)
             .output()?;

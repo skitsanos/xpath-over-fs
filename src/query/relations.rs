@@ -2,10 +2,9 @@
 //! Retain the native tree to preserve the generic evaluator's discovery phase.
 
 use super::plan::{FileTest, file_test, first, named, primary};
-use super::{EvaluationError, EvaluationStats, QueryLimits, QueryValue, ResultEntry, ResultNode};
+use super::{EvaluationError, QueryLimits, QueryValue, ResultEntry, ResultNode};
 use crate::{NativeTree, Node, NodeKind, TreeError};
 use std::collections::BTreeMap;
-use std::path::Path;
 use xpath_eval::{Axis, Expr, NodeTest, PathExpr, PrimaryExpr, Step};
 
 enum Relation<'a> {
@@ -89,31 +88,24 @@ fn nearest<'a>(files: &'a Step, last: &'a Step) -> Option<Relation<'a>> {
 impl Selection<'_> {
     pub(super) fn evaluate(
         &self,
-        root: &Path,
+        tree: &NativeTree,
         limits: QueryLimits,
-    ) -> Result<(QueryValue, EvaluationStats), EvaluationError> {
-        let tree = NativeTree::open(root)?;
-        discover(&tree, limits)?;
-        let value = match self.relation {
-            Relation::Siblings { preceding } => siblings(&tree, preceding, self.count)?,
+    ) -> Result<QueryValue, EvaluationError> {
+        discover(tree, limits)?;
+        match self.relation {
+            Relation::Siblings { preceding } => Ok(siblings(tree, preceding, self.count)?),
             Relation::Nearest {
                 extension,
                 manifest,
             } => {
-                let nodes = projects(&tree, extension, manifest, &mut 0)?;
-                if self.count {
+                let nodes = projects(tree, extension, manifest, &mut 0)?;
+                Ok(if self.count {
                     QueryValue::Number(nodes.len() as f64)
                 } else {
                     QueryValue::Nodes(nodes)
-                }
+                })
             }
-        };
-        let stats = EvaluationStats {
-            directory_reads: tree.directory_reads(),
-            metadata_reads: tree.metadata_reads(),
-            peak_retained_entries: tree.entry_count(),
-        };
-        Ok((value, stats))
+        }
     }
 }
 

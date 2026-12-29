@@ -52,6 +52,10 @@ impl<'tree> Node<'tree> {
     /// Check membership without encoding an unrequested path or reading a file's
     /// size. Only optional timestamps require metadata to determine presence.
     pub(crate) fn has_attribute(self, name: &'static str) -> Result<bool, TreeError> {
+        if self.tree.access.skips_errors() {
+            // Only a value that can be read counts as present.
+            return Ok(self.resolve_attribute(name)?.is_some());
+        }
         let entries = self.tree.entries.borrow();
         let entry = &entries[self.index];
         let Some(path) = entry.path.as_deref() else {
@@ -85,6 +89,13 @@ impl<'tree> Node<'tree> {
     }
 
     fn resolve_attribute(self, name: &'static str) -> Result<Option<Attribute<'tree>>, TreeError> {
+        self.read_attribute(name).or_else(|error| {
+            self.tree.access.absorb(error)?;
+            Ok(None)
+        })
+    }
+
+    fn read_attribute(self, name: &'static str) -> Result<Option<Attribute<'tree>>, TreeError> {
         let entries = self.tree.entries.borrow();
         let entry = &entries[self.index];
         let Some(path) = entry.path.as_deref() else {
@@ -118,7 +129,7 @@ impl<'tree> Node<'tree> {
     ) -> Result<Option<String>, TreeError> {
         let cached = entry.metadata.get_or_init(|| {
             self.tree.metadata_reads.set(self.tree.metadata_reads() + 1);
-            Box::new(native::attribute_metadata(path))
+            Box::new(native::attribute_metadata(path, entry.depth == Some(0)))
         });
         let metadata = cached.as_ref().as_ref().map_err(Clone::clone)?;
         match name {

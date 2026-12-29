@@ -1,7 +1,6 @@
 [package]
 name = "xpath-over-fs"
-version = "0.2.2"
-default-run = "xpath-over-fs"
+version = "0.3.0"
 edition = "2024"
 description = "XPath query compilation and read-only native filesystem navigation"
 

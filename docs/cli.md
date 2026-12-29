@@ -1,6 +1,6 @@
 # Query the filesystem from a shell
 
-Run one [filesystem XPath](PRD.md#3-supported-xpath-expressions) expression against a directory. The command uses the library's metadata-only `CompiledQuery` API, including when built with the experimental `content` feature. It has no content-search switch. Files and symlinks remain leaves.
+Run one [filesystem XPath](PRD.md#3-supported-xpath-expressions) expression against a directory. The command uses the library's metadata-only `CompiledQuery` API, including when built with the experimental `content` feature. It has no content-search switch. Files and links below the root remain leaves.
 
 ## Quick start
 
@@ -10,7 +10,7 @@ From the checkout, run the command directly through Cargo.
 cargo run --quiet --locked -- . "//file[@extension='rs']"
 ```
 
-For repeated use, install both commands from the checkout into Cargo's bin directory.
+For repeated use, install `xfsq` from the checkout into Cargo's bin directory.
 
 ```sh
 cargo install --locked --path .
@@ -20,46 +20,52 @@ xfsq "//file[@extension='rs']"
 xfsq src 'sum(//file/@size)'
 ```
 
-With a single expression, `xfsq` uses the process working directory as `.`. Use `xfsq -- '-2'` for a single expression beginning with a dash. The longer command requires both arguments and remains the default for `cargo run`. To try the shorter command without installing it, use `cargo run --quiet --locked --bin xfsq -- '//file'`.
+With a single expression, `xfsq` uses the process working directory as `.`. Use `xfsq -- '-2'` for a single expression beginning with a dash.
 
 The following examples use shell quoting for Bash and Zsh. Supply the entire XPath as a single argument. Quote the root if it contains spaces.
 
 ```sh
 # List nonempty Rust files anywhere under the current directory.
-xpath-over-fs . "//file[@extension='rs'][@size > 0]"
+xfsq . "//file[@extension='rs'][@size > 0]"
 
 # Count files directly under the supplied directory.
-xpath-over-fs --max-depth 1 . 'count(/directory/file)'
+xfsq --max-depth 1 . 'count(/directory/file)'
 
 # Print each Rust file's path and size attribute.
-xpath-over-fs . "//file[@extension='rs']/@size"
+xfsq . "//file[@extension='rs']/@size"
 
 # Select the first file per parent, then the first file overall.
-xpath-over-fs . '//file[1]'
-xpath-over-fs . '(//file)[1]'
+xfsq . '//file[1]'
+xfsq . '(//file)[1]'
 
 # Check for a file with a bounded traversal.
-xpath-over-fs --max-depth=8 --max-entries=50000 . 'boolean(//file)'
+xfsq --max-depth=8 --max-entries=50000 . 'boolean(//file)'
+
+# List empty files outside dependency and Git folders.
+xfsq --exclude node_modules --exclude .git . '//file[@size=0]'
 ```
 
 ## Arguments and limits
 
 ```text
 xfsq [OPTIONS] [--] [ROOT] XPATH
-xpath-over-fs [OPTIONS] [--] ROOT XPATH
 ```
 
-Supply options before `ROOT`. Use `--` before a root starting with a dash, for example `xpath-over-fs -- -data '//file'`. The root is a native path. The expression must be Unicode. The query compiler checks all branches before accessing the root.
+Supply options before `ROOT`. Use `--` before a root starting with a dash, for example `xfsq -- -data '//file'`. The root is a native path to a directory or to a link that leads to one. Output keeps the link's spelling. Links found below the root are never followed. The expression must be Unicode. The query compiler checks all branches before accessing the root.
 
 | Option | Effect |
 |---|---|
 | `--max-depth N` | Maximum discovered depth. The supplied directory has depth 0. |
 | `--max-entries N` | Maximum number of discovered entries. The supplied directory counts once. |
+| `--exclude NAME` | Leave out every entry with this exact name, along with everything below it. Repeat for more names. |
+| `--strict` | Print no results if anything the query needs cannot be read. |
 | `-0`, `--null` | Write NUL-terminated entry paths for automation. |
 | `-h`, `--help` | Show usage and exit. |
 | `-V`, `--version` | Show the package version and exit. |
 
-Limits are optional, inclusive, nonnegative decimal integers. Both accept `--name=N`. A directory listing counts every child, including nonmatches. The synthetic document and attributes cost no entries. Exceeding a limit fails the query. On the [reference tree](reference-tree.md), `--max-depth 3 --max-entries 12` permits `//file`. Reducing either bound by one fails with status 3.
+Limits are optional, inclusive, nonnegative decimal integers. Options with a value also accept `--name=VALUE`. A directory listing counts every child, including nonmatches. The synthetic document and attributes cost no entries. Exceeding a limit fails the query. On the [reference tree](reference-tree.md), `--max-depth 3 --max-entries 12` permits `//file`. Reducing either bound by one fails with status 3.
+
+`--exclude` compares whole filenames of any kind at every depth. It is case-sensitive and has no wildcards, and an empty name or a path is a usage error. The supplied root is always kept. The query cannot see excluded entries, so `//directory[not(*)]` also selects a directory holding nothing else. They are never read and use no entry budget.
 
 Discovery limits do not cap evaluator memory or output size. The [parser complexity guard](PRD.md#3-supported-xpath-expressions) rejects deeply nested or long chained expressions before opening the root, with exit 2. Its weighted limit of 256 in `xpath-eval` 0.4.1 is independent of `--max-depth` and `--max-entries`. For example, 31 pairs of parentheses around `1` parse successfully and 32 exceed the budget.
 
@@ -79,7 +85,7 @@ Standard output contains only results, help or version information. The default 
 
 An empty string produces one blank line. The query `//file/@path` returns attribute records whose owners have absolute paths and whose values are root-relative. A union can mix the document, entries and attributes.
 
-Backslash, LF, CR and tab in names or values print as `\\`, `\n`, `\r` and `\t`. Other controls and Unicode line separators print as `\u{hex}`. Undecodable Unix filename bytes print as `\xHH`, and unpaired Windows UTF-16 units as `\u{hex}`. Asking XPath to convert an unencodable name to a string, for example with `@name`, can still fail with an encoding error.
+Backslash, LF, CR and tab in names or values print as `\\`, `\n`, `\r` and `\t`. Other controls and Unicode line separators print as `\u{hex}`. Undecodable Unix filename bytes print as `\xHH`, and unpaired Windows UTF-16 units as `\u{hex}`. An attribute that needs an unencodable name, such as `@name`, is [skipped and reported](#unreadable-entries).
 
 ### Passing paths to other commands
 
@@ -88,27 +94,41 @@ Use `--null` for entry selections. Each absolute path ends with a zero byte, pre
 ```sh
 # Bash or Zsh. Keep the query's exit status visible if it fails.
 set -o pipefail
-xpath-over-fs -0 . "//file[@extension='rs']" |
+xfsq -0 . "//file[@extension='rs']" |
   while IFS= read -r -d '' file; do
     printf '%q\n' "$file"
   done
 ```
+
+## Unreadable entries
+
+A directory or attribute below the root that cannot be read does not stop the query. The results are printed without it, each problem gets one line on standard error in path order, and the exit code is 1.
+
+```text
+xfsq: skipped: read directory "/srv/data/private": Permission denied (os error 13)
+```
+
+A skipped directory has no children and a skipped attribute is absent. An entry that is deleted while the query runs is treated the same way without a report. Only entries the query needs are read, so an unreadable directory outside its reach is never mentioned.
+
+Counts and sums cover what could be read. Queries that test for absence can select a skipped entry. For example, `//directory[not(*)]` selects an unreadable directory. Use `--strict` when a partial answer would mislead. It stops at the first problem, including a deleted entry, and prints no results.
+
+An unreadable root always fails, as do exceeded limits and XPath evaluation errors.
 
 ## Exit status
 
 | Code | Meaning |
 |---|---|
 | 0 | Success, including zero matches, `false`, zero, an empty string, help or version |
-| 1 | Failed filesystem access, encoding or evaluation error, or failed output write |
+| 1 | Results without the entries reported as skipped, failed access to the root, evaluation error, or failed output write. With `--strict`, any failed filesystem access or encoding error |
 | 2 | Invalid arguments, invalid or unsupported XPath, or incompatible `--null` result |
 | 3 | Depth or entry limit exceeded |
 
-Diagnostics use the invoked command name and one line on standard error. Control characters and Unicode line separators are escaped, for example `\u{1b}` for ESC. Syntax offsets count UTF-8 bytes from zero in the original expression. The command finishes evaluation and checks output compatibility before writing results. A failed query produces no standard output, even after earlier matches. A failing pipe or output device can already have received bytes. Check the exit status before consuming a saved result.
+Each diagnostic is one line on standard error starting with `xfsq:`. Control characters and Unicode line separators are escaped, for example `\u{1b}` for ESC. Syntax offsets count UTF-8 bytes from zero in the original expression. The command finishes evaluation and checks output compatibility before writing results. Only a query with skipped entries exits with a nonzero status after printing results. Any other failed query produces no standard output, even after earlier matches. A failing pipe or output device can already have received bytes. Check the exit status before consuming a saved result.
 
 ## Verification
 
-The [subprocess tests](../tests/cli.rs) read the valid and rejected query tables directly from the reference document. Run them with the [output unit tests](../src/bin/common/output.rs) using the following command.
+The [subprocess tests](../tests/cli.rs) read the valid and rejected query tables directly from the reference document. Run them with the [output unit tests](../src/bin/xfsq/output.rs) using the following command.
 
 ```sh
-cargo test --locked --bin xfsq --bin xpath-over-fs --test cli -- --nocapture
+cargo test --locked --bin xfsq --test cli -- --nocapture
 ```

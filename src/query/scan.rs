@@ -4,18 +4,20 @@
 
 use super::plan::{FileTest, Plan};
 use super::{EvaluationError, EvaluationStats, QueryLimits, QueryValue, ResultEntry, ResultNode};
-use crate::{NodeKind, TreeError, native};
+use crate::native::{self, Access};
+use crate::{NodeKind, TreeError};
 use std::ffi::OsStr;
 use std::fs::DirEntry;
 use std::path::{Path, PathBuf};
 
 struct Scan<'a> {
     plan: Plan<'a>,
+    access: &'a Access,
     pending: Vec<ResultEntry>,
     matches: Vec<ResultNode>,
     sizes: Vec<PathBuf>,
     count: usize,
-    invalid: Option<PathBuf>,
+    invalid: Option<TreeError>,
     stats: EvaluationStats,
 }
 
@@ -23,9 +25,10 @@ pub(super) fn evaluate(
     plan: Plan<'_>,
     root: &Path,
     limits: QueryLimits,
+    access: &Access,
 ) -> Result<(QueryValue, EvaluationStats), EvaluationError> {
-    evaluate_with_size(plan, root, limits, |path| {
-        native::attribute_metadata(path).map(|metadata| metadata.len())
+    evaluate_with_size(plan, root, limits, access, |path| {
+        native::attribute_metadata(path, false).map(|metadata| metadata.len())
     })
 }
 
@@ -33,10 +36,12 @@ fn evaluate_with_size(
     plan: Plan<'_>,
     root: &Path,
     limits: QueryLimits,
+    access: &Access,
     read_size: impl FnMut(&Path) -> Result<u64, TreeError>,
 ) -> Result<(QueryValue, EvaluationStats), EvaluationError> {
     let mut scan = Scan {
         plan,
+        access,
         pending: vec![ResultEntry {
             path: native::root_path(root)?,
             kind: NodeKind::Directory,
@@ -71,8 +76,8 @@ fn evaluate_with_size(
             }
         }
     }
-    if let Some(path) = scan.invalid {
-        return Err(TreeError::encoding(&path).into());
+    if let Some(error) = scan.invalid {
+        return Err(error.into());
     }
     let value = match plan {
         Plan::SumSizes | Plan::CountNonempty(_) => scan.aggregate(read_size)?,
@@ -93,7 +98,13 @@ impl Scan<'_> {
         let mut sum = 0.0;
         for path in &self.sizes {
             self.stats.metadata_reads += 1;
-            let size = read_size(path)?;
+            let size = match read_size(path) {
+                Ok(size) => size,
+                Err(error) => {
+                    self.access.absorb(error)?;
+                    continue;
+                }
+            };
             if self.plan == Plan::SumSizes {
                 sum += size as f64;
             } else {
@@ -114,10 +125,13 @@ impl Scan<'_> {
         visited: usize,
     ) -> Result<usize, EvaluationError> {
         let start = self.pending.len();
+        let counted = self.count;
+        let is_root = dir.depth == 0;
+        let access = self.access;
         let allowance = limits.allowance(dir.depth, visited);
         let mut first: Option<ResultEntry> = None;
         self.stats.directory_reads += 1;
-        let count = native::scan(&dir.path, allowance, |entry, kind| match kind {
+        let visit = |entry: &DirEntry, kind| match kind {
             NodeKind::Directory if self.plan != Plan::CountChildren => {
                 self.pending.push(ResultEntry {
                     path: entry.path(),
@@ -127,9 +141,18 @@ impl Scan<'_> {
             }
             NodeKind::File => self.file(entry, dir.depth + 1, &mut first),
             _ => {}
-        })?;
-        let Some(count) = count else {
-            return Err(limits.exceeded(dir.depth, dir.path));
+        };
+        let count = match native::scan(&dir.path, is_root, allowance, access, visit) {
+            Ok(Some(count)) => count,
+            Ok(None) => return Err(limits.exceeded(dir.depth, dir.path)),
+            Err(error) => {
+                access.absorb_listing(error, is_root)?;
+                // Discard whatever the listing yielded before it failed.
+                self.pending.truncate(start);
+                self.count = counted;
+                first = None;
+                0
+            }
         };
         self.pending.extend(first);
         // Include the active directory. Final result copies are not tree state.
@@ -189,9 +212,13 @@ impl Scan<'_> {
                 // The reference collects all descendants before testing any
                 // predicates. Traversal failures take priority, then the first
                 // encoding error in document order (not read_dir order).
-                let path = entry.path();
-                if self.invalid.as_ref().is_none_or(|old| path < *old) {
-                    self.invalid = Some(path);
+                if let Err(error) = self.access.absorb(TreeError::encoding(&entry.path()))
+                    && self
+                        .invalid
+                        .as_ref()
+                        .is_none_or(|old| error.path() < old.path())
+                {
+                    self.invalid = Some(error);
                 }
                 false
             }
@@ -256,14 +283,45 @@ mod tests {
                     max_depth: None,
                 },
             ] {
-                let err = evaluate_with_size(plan, root, limits, &mut read).unwrap_err();
+                let err = evaluate_with_size(plan, root, limits, &Access::default(), &mut read)
+                    .unwrap_err();
                 assert!(
                     matches!(err,EvaluationError::DepthLimit{path,..}|EvaluationError::EntryLimit{path,..} if path==root.join("later"))
                 );
             }
-            let err = evaluate_with_size(plan, root, QueryLimits::default(), read).unwrap_err();
+            let err =
+                evaluate_with_size(plan, root, QueryLimits::default(), &Access::default(), read)
+                    .unwrap_err();
             assert!(matches!(err,EvaluationError::Io(e) if e.path()==root.join("a.rs")));
             assert_eq!(attempts, 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn skipped_sizes_leave_the_other_files_in_the_aggregate() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        for name in ["denied.rs", "gone.rs", "kept.rs"] {
+            fs::write(root.join(name), [])?;
+        }
+        for (plan, expected) in [(Plan::SumSizes, 7.0), (Plan::CountNonempty("rs"), 1.0)] {
+            let access = Access::new(crate::ErrorPolicy::Skip, &[]);
+            let read = |path: &Path| {
+                let kind = match path.file_stem().and_then(OsStr::to_str) {
+                    Some("denied") => io::ErrorKind::PermissionDenied,
+                    Some("gone") => io::ErrorKind::NotFound,
+                    _ => return Ok(7),
+                };
+                Err(TreeError::new("read metadata", path, kind.into()))
+            };
+            let limits = QueryLimits::default();
+            let (value, stats) = evaluate_with_size(plan, root, limits, &access, read).unwrap();
+            assert_eq!(value, QueryValue::Number(expected));
+            assert_eq!(stats.metadata_reads, 3);
+            let skipped = access.into_skipped();
+            assert_eq!(skipped.len(), 1);
+            assert_eq!(skipped[0].path(), root.join("denied.rs"));
         }
         Ok(())
     }
@@ -276,9 +334,13 @@ mod tests {
         for path in ["z", "middle/file", "a"] {
             fs::write(root.join(path), [])?;
         }
-        let (value, _) = evaluate_with_size(Plan::SumSizes, root, QueryLimits::default(), |path| {
-            Ok(if path.ends_with("a") { 1 << 53 } else { 1 })
-        })
+        let (value, _) = evaluate_with_size(
+            Plan::SumSizes,
+            root,
+            QueryLimits::default(),
+            &Access::default(),
+            |path| Ok(if path.ends_with("a") { 1 << 53 } else { 1 }),
+        )
         .unwrap();
         assert_eq!(value, QueryValue::Number((1u64 << 53) as f64));
         Ok(())

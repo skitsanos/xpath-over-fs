@@ -19,7 +19,8 @@ const ANY_ATTRIBUTE: &str = "*";
 
 pub use error::{CompileError, CompileErrorKind};
 pub use evaluation::{
-    EvaluationError, EvaluationStats, QueryLimits, QueryValue, ResultEntry, ResultNode,
+    Evaluation, EvaluationError, EvaluationStats, QueryLimits, QueryOptions, QueryValue,
+    ResultEntry, ResultNode,
 };
 
 use std::fmt;

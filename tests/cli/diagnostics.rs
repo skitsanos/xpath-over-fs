@@ -17,7 +17,7 @@ fn syntax_errors_escape_controls_and_keep_original_offsets() -> TestResult {
             let output = query(root, &source, &[]);
             assert_eq!(
                 output.stderr,
-                format!("xpath-over-fs: invalid XPath: {escaped}\n").as_bytes()
+                format!("xfsq: invalid XPath: {escaped}\n").as_bytes()
             );
             failure(output, 2, &escaped);
         }

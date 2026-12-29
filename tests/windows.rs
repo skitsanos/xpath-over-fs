@@ -1,8 +1,12 @@
 #![cfg(windows)]
 
+use std::io::ErrorKind;
 use std::os::windows::fs::{symlink_dir, symlink_file};
 use std::{fs, path::Path, process::Command};
-use xpath_over_fs::{CompiledQuery, NativeTree, NodeKind, QueryLimits, QueryValue};
+use xpath_over_fs::{
+    CompiledQuery, ErrorPolicy, EvaluationError, NativeTree, NodeKind, QueryLimits, QueryOptions,
+    QueryValue, ResultNode,
+};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -12,7 +16,6 @@ fn opaque_children(root: &Path, entries: usize) -> TestResult {
     for child in tree.root().children()? {
         assert!(matches!(child.kind(), NodeKind::Other | NodeKind::Symlink));
         assert_eq!(child.children()?.len(), 0);
-        assert!(NativeTree::open(child.path().unwrap()).is_err());
     }
     let limits = QueryLimits {
         max_entries: Some(entries + 1),
@@ -55,8 +58,19 @@ fn opaque_children(root: &Path, entries: usize) -> TestResult {
     Ok(())
 }
 
+/// The same redirection is followed when the caller names it as the root.
+fn followed_as_root(link: &Path) -> TestResult {
+    let tree = NativeTree::open(link)?;
+    assert_eq!(tree.root().path().as_deref(), Some(link));
+    let QueryValue::Nodes(files) = CompiledQuery::compile("//file")?.evaluate(link)? else {
+        panic!()
+    };
+    assert!(matches!(&files[..], [ResultNode::Entry(file)] if file.path == link.join("file")));
+    Ok(())
+}
+
 #[test]
-fn junction_is_an_opaque_child_and_an_invalid_root() -> TestResult {
+fn junction_is_an_opaque_child_and_a_valid_root() -> TestResult {
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("root");
     fs::create_dir(&root)?;
@@ -67,7 +81,8 @@ fn junction_is_an_opaque_child_and_an_invalid_root() -> TestResult {
         .args(["/D", "/C", r"mklink /J root\junction external"])
         .output()?;
     assert!(result.status.success(), "{result:?}");
-    opaque_children(&root, 1)
+    opaque_children(&root, 1)?;
+    followed_as_root(&root.join("junction"))
 }
 
 #[test]
@@ -86,7 +101,72 @@ fn symlink_files_and_directories_never_become_candidates() -> TestResult {
         return Err(e.into());
     }
     symlink_file(target.join("file"), root.join("link"))?;
-    opaque_children(&root, 2)
+    opaque_children(&root, 2)?;
+    assert!(NativeTree::open(root.join("link")).is_err());
+    followed_as_root(&root.join("dir"))
+}
+
+#[test]
+fn denied_directory_is_skipped_and_reported_unless_strict() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let denied = root.join("denied");
+    fs::create_dir(&denied)?;
+    fs::write(denied.join("hidden"), [])?;
+    fs::write(root.join("visible"), [])?;
+    // Deny Everyone, by its language-independent SID, the right to list entries.
+    let icacls = |args: [&str; 2]| -> TestResult {
+        let output = Command::new("icacls").arg(&denied).args(args).output()?;
+        assert!(output.status.success(), "{output:?}");
+        Ok(())
+    };
+    let options = QueryOptions {
+        on_error: ErrorPolicy::Skip,
+        ..QueryOptions::default()
+    };
+    icacls(["/deny", "*S-1-1-0:(RD)"])?;
+    if fs::read_dir(&denied).is_ok() {
+        // An enabled backup privilege, as in an elevated SSH session, ignores the denial.
+        eprintln!("Privileged runner bypassed the denied directory");
+        return icacls(["/remove:d", "*S-1-1-0"]);
+    }
+    // Parentheses bypass the specialized plan.
+    let results = ["count(//file)", "(count(//file))"].map(|source| {
+        let query = CompiledQuery::compile(source).unwrap();
+        let skipping = query.evaluate_with_options(root, &options);
+        (skipping, query.evaluate(root))
+    });
+    let xfsq = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xfsq"));
+        command.args(args).arg(root).arg("count(//file)").output()
+    };
+    let (skipping, strict) = (xfsq(&[]), xfsq(&["--strict"]));
+    icacls(["/remove:d", "*S-1-1-0"])?;
+
+    for (skipping, strict) in results {
+        let evaluation = skipping?;
+        assert_eq!(evaluation.value, QueryValue::Number(1.0));
+        assert_eq!(evaluation.skipped.len(), 1);
+        let Err(EvaluationError::Io(strict)) = strict else {
+            panic!("{strict:?}")
+        };
+        for error in [&evaluation.skipped[0], &strict] {
+            assert_eq!(error.path(), denied);
+            assert_eq!(error.operation(), "read directory");
+            assert_eq!(error.io_error().kind(), ErrorKind::PermissionDenied);
+        }
+    }
+    for (output, stdout, prefix) in [
+        (skipping?, "1\n", "xfsq: skipped: read directory "),
+        (strict?, "", "xfsq: read directory "),
+    ] {
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(output.stdout, stdout.as_bytes());
+        let stderr = String::from_utf8(output.stderr)?;
+        assert!(stderr.starts_with(prefix), "{stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    }
+    Ok(())
 }
 
 #[test]

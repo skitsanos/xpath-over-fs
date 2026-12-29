@@ -3,6 +3,10 @@
 #[cfg(feature = "content")]
 pub(crate) mod content;
 
+mod access;
+pub(crate) use access::Access;
+pub use access::ErrorPolicy;
+
 use crate::NodeKind;
 use std::error::Error;
 use std::fmt;
@@ -80,17 +84,25 @@ impl Error for TreeError {
     }
 }
 
-pub(crate) fn attribute_metadata(path: &Path) -> Result<fs::Metadata, TreeError> {
-    fs::symlink_metadata(path).map_err(|e| TreeError::new("read metadata", path, e))
+/// Only the supplied root may be reached through a link. Links below it are leaves.
+fn metadata(path: &Path, is_root: bool) -> io::Result<fs::Metadata> {
+    if is_root {
+        fs::metadata(path)
+    } else {
+        fs::symlink_metadata(path)
+    }
+}
+
+pub(crate) fn attribute_metadata(path: &Path, is_root: bool) -> Result<fs::Metadata, TreeError> {
+    metadata(path, is_root).map_err(|e| TreeError::new("read metadata", path, e))
 }
 
 pub(crate) fn root_path(input: &Path) -> Result<PathBuf, TreeError> {
-    // Drop trailing separators and "." before checking the final component.
-    // Canonicalization would silently resolve a symlink supplied as the root.
+    // Drop trailing separators and "." but keep the caller's spelling of a link.
     let absolute =
         std::path::absolute(input).map_err(|e| TreeError::new("resolve root", input, e))?;
     let path = absolute.components().as_path();
-    require_directory(path, "validate root")?;
+    require_directory(path, true, "validate root")?;
     // A terminal ".." has no basename. Resolve it once after validation,
     // respecting any intermediate symlinks rather than stripping components.
     if path.ends_with("..") {
@@ -99,13 +111,15 @@ pub(crate) fn root_path(input: &Path) -> Result<PathBuf, TreeError> {
     Ok(path.to_owned())
 }
 
-fn require_directory(path: &Path, operation: &'static str) -> Result<(), TreeError> {
-    let metadata = fs::symlink_metadata(path).map_err(|e| TreeError::new(operation, path, e))?;
+fn require_directory(path: &Path, is_root: bool, operation: &'static str) -> Result<(), TreeError> {
+    let metadata = metadata(path, is_root).map_err(|e| TreeError::new(operation, path, e))?;
     if metadata_kind(&metadata) != NodeKind::Directory {
-        let cause = io::Error::new(
-            io::ErrorKind::NotADirectory,
-            "expected a directory without redirection",
-        );
+        let expected = if is_root {
+            "expected a directory"
+        } else {
+            "expected a directory without redirection"
+        };
+        let cause = io::Error::new(io::ErrorKind::NotADirectory, expected);
         return Err(TreeError::new(operation, path, cause));
     }
     Ok(())
@@ -150,9 +164,14 @@ fn classify(entry: &fs::DirEntry) -> Result<NodeKind, TreeError> {
 type Entries = Vec<(PathBuf, NodeKind)>;
 
 /// None means the listing exceeded the allowance. Never return a partial listing.
-pub(crate) fn children(path: &Path, allowance: usize) -> Result<Option<Entries>, TreeError> {
+pub(crate) fn children(
+    path: &Path,
+    is_root: bool,
+    allowance: usize,
+    access: &Access,
+) -> Result<Option<Entries>, TreeError> {
     let mut listing = Vec::new();
-    let count = scan(path, allowance, |entry, kind| {
+    let count = scan(path, is_root, allowance, access, |entry, kind| {
         listing.push((entry.path(), kind))
     })?;
     Ok(count.map(|_| {
@@ -162,31 +181,44 @@ pub(crate) fn children(path: &Path, allowance: usize) -> Result<Option<Entries>,
 }
 
 /// Both executors classify the same entries and stop at the same budget boundary.
+/// Excluded entries are neither classified nor counted.
 /// The callback must discard provisional work on failure or a missing count.
 pub(crate) fn scan(
     path: &Path,
+    is_root: bool,
     allowance: usize,
+    access: &Access,
     visit: impl FnMut(&fs::DirEntry, NodeKind),
 ) -> Result<Option<usize>, TreeError> {
     // Recheck a cached directory in case it became a link before expansion.
-    require_directory(path, "read directory")?;
+    require_directory(path, is_root, "read directory")?;
     let entries = fs::read_dir(path).map_err(|e| TreeError::new("read directory", path, e))?;
-    scan_entries(path, entries, allowance, visit)
+    scan_entries(path, entries, allowance, access, visit)
 }
 
 fn scan_entries(
     path: &Path,
     entries: impl Iterator<Item = io::Result<fs::DirEntry>>,
     allowance: usize,
+    access: &Access,
     mut visit: impl FnMut(&fs::DirEntry, NodeKind),
 ) -> Result<Option<usize>, TreeError> {
     let mut count = 0;
     for entry in entries {
         let entry = entry.map_err(|e| TreeError::new("read directory entry", path, e))?;
+        if access.excludes(&entry) {
+            continue;
+        }
         if count == allowance {
             return Ok(None);
         }
-        visit(&entry, classify(&entry)?);
+        match classify(&entry) {
+            Ok(kind) => visit(&entry, kind),
+            Err(error) => {
+                access.absorb(error)?;
+                continue;
+            }
+        }
         count += 1;
     }
     Ok(Some(count))
@@ -219,7 +251,14 @@ mod tests {
         fs::write(root.path().join("first"), [])?;
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
         let entries = fs::read_dir(root.path())?.chain(std::iter::once(Err(denied)));
-        let error = scan_entries(root.path(), entries, usize::MAX, |_, _| {}).unwrap_err();
+        let error = scan_entries(
+            root.path(),
+            entries,
+            usize::MAX,
+            &Access::default(),
+            |_, _| {},
+        )
+        .unwrap_err();
         assert_eq!(error.path(), root.path());
         assert_eq!(error.operation(), "read directory entry");
         assert_eq!(error.io_error().kind(), io::ErrorKind::PermissionDenied);

@@ -1,7 +1,9 @@
 //! Public evaluation boundary. All data crossing it is independent of the tree.
 
 use super::{CompiledQuery, adapter, plan, relations, scan};
-use crate::{NativeTree, NodeKind, TreeError};
+use crate::native::Access;
+use crate::{ErrorPolicy, NativeTree, NodeKind, TreeError};
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -48,6 +50,44 @@ impl QueryLimits {
     }
 }
 
+/// Everything a caller can choose for one evaluation. The default is unlimited,
+/// excludes nothing and fails on the first error.
+///
+/// ```
+/// use xpath_over_fs::{CompiledQuery, ErrorPolicy, QueryOptions};
+///
+/// let options = QueryOptions {
+///     on_error: ErrorPolicy::Skip,
+///     exclude: vec!["target".into(), ".git".into()],
+///     ..QueryOptions::default()
+/// };
+/// let query = CompiledQuery::compile("//file[@extension='rs']")?;
+/// let evaluation = query.evaluate_with_options(".", &options)?;
+/// for error in &evaluation.skipped {
+///     eprintln!("skipped: {error}");
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryOptions {
+    pub limits: QueryLimits,
+    pub on_error: ErrorPolicy,
+    /// Exact, case-sensitive entry names to leave out at every depth, along with
+    /// everything below them. They are never read and use no entry budget. The
+    /// supplied root is always kept.
+    pub exclude: Vec<OsString>,
+}
+
+/// A result with its costs and everything [`ErrorPolicy::Skip`] left out.
+#[derive(Clone, Debug)]
+pub struct Evaluation {
+    pub value: QueryValue,
+    pub stats: EvaluationStats,
+    /// At most one error of each kind per entry, in path order. Always empty
+    /// under [`ErrorPolicy::Fail`].
+    pub skipped: Vec<TreeError>,
+}
+
 /// Per-evaluation traversal counters. These do not count operating-system calls.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EvaluationStats {
@@ -59,6 +99,17 @@ pub struct EvaluationStats {
     /// pending traversal stack, including deferred size candidates. Excludes the document, attributes, temporary
     /// listings and owned results.
     pub peak_retained_entries: usize,
+}
+
+impl EvaluationStats {
+    fn of(tree: &NativeTree) -> Self {
+        Self {
+            directory_reads: tree.directory_reads(),
+            metadata_reads: tree.metadata_reads(),
+            // Entries are append-only until the evaluation drops the tree.
+            peak_retained_entries: tree.entry_count(),
+        }
+    }
 }
 
 /// An owned native entry. Paths retain their operating-system representation.
@@ -188,15 +239,42 @@ impl CompiledQuery {
         root: impl AsRef<Path>,
         limits: QueryLimits,
     ) -> Result<(QueryValue, EvaluationStats), EvaluationError> {
+        let options = QueryOptions {
+            limits,
+            ..QueryOptions::default()
+        };
+        let evaluation = self.evaluate_with_options(root, &options)?;
+        Ok((evaluation.value, evaluation.stats))
+    }
+
+    /// Automatically select a traversal, with exclusions and a choice of what
+    /// to do about unreadable entries.
+    pub fn evaluate_with_options(
+        &self,
+        root: impl AsRef<Path>,
+        options: &QueryOptions,
+    ) -> Result<Evaluation, EvaluationError> {
+        let (root, limits) = (root.as_ref(), options.limits);
+        limits.check_root(root)?;
+        let access = Access::new(options.on_error, &options.exclude);
         if let Some(plan) = plan::select(&self.expression) {
-            limits.check_root(root.as_ref())?;
-            return scan::evaluate(plan, root.as_ref(), limits);
+            let (value, stats) = scan::evaluate(plan, root, limits, &access)?;
+            return Ok(Evaluation {
+                value,
+                stats,
+                skipped: access.into_skipped(),
+            });
         }
-        if let Some(relation) = relations::select(&self.expression) {
-            limits.check_root(root.as_ref())?;
-            return relation.evaluate(root.as_ref(), limits);
-        }
-        self.evaluate_reference_with_stats(root, limits)
+        let tree = NativeTree::open_with(root, access)?;
+        let value = match relations::select(&self.expression) {
+            Some(relation) => relation.evaluate(&tree, limits)?,
+            None => self.evaluate_tree(&tree, limits)?,
+        };
+        Ok(Evaluation {
+            value,
+            stats: EvaluationStats::of(&tree),
+            skipped: tree.into_skipped(),
+        })
     }
 
     /// Bypass specialized traversal to compare results and costs with the
@@ -209,13 +287,7 @@ impl CompiledQuery {
         limits.check_root(root.as_ref())?;
         let tree = NativeTree::open(root)?;
         let value = self.evaluate_tree(&tree, limits)?;
-        let stats = EvaluationStats {
-            directory_reads: tree.directory_reads(),
-            metadata_reads: tree.metadata_reads(),
-            // Entries are append-only until this evaluation drops the tree.
-            peak_retained_entries: tree.entry_count(),
-        };
-        Ok((value, stats))
+        Ok((value, EvaluationStats::of(&tree)))
     }
 
     pub(crate) fn evaluate_tree(

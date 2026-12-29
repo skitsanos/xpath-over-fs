@@ -38,10 +38,10 @@ mod native;
 mod query;
 mod tree;
 
-pub use native::TreeError;
+pub use native::{ErrorPolicy, TreeError};
 pub use query::{
-    CompileError, CompileErrorKind, CompiledQuery, EvaluationError, EvaluationStats, QueryLimits,
-    QueryValue, ResultEntry, ResultNode,
+    CompileError, CompileErrorKind, CompiledQuery, Evaluation, EvaluationError, EvaluationStats,
+    QueryLimits, QueryOptions, QueryValue, ResultEntry, ResultNode,
 };
 #[cfg(feature = "content")]
 pub use query::{ContentQuery, ContentStats};

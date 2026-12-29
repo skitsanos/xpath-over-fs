@@ -63,6 +63,7 @@ impl Entry {
 /// Their indices are stable identities, independent of discovery order.
 pub struct NativeTree {
     entries: RefCell<Vec<Entry>>,
+    access: native::Access,
     metadata_reads: Cell<usize>,
     directory_reads: Cell<usize>,
 }
@@ -70,10 +71,15 @@ pub struct NativeTree {
 impl NativeTree {
     /// Validate the supplied directory without enumerating its contents.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, TreeError> {
-        let path = native::root_path(path.as_ref())?;
+        Self::open_with(path.as_ref(), native::Access::default())
+    }
+
+    pub(crate) fn open_with(path: &Path, access: native::Access) -> Result<Self, TreeError> {
+        let path = native::root_path(path)?;
         let root = Entry::native(path, NodeKind::Directory, DOCUMENT, 0);
         Ok(Self {
             entries: RefCell::new(vec![Entry::document(), root]),
+            access,
             metadata_reads: Cell::new(0),
             directory_reads: Cell::new(0),
         })
@@ -105,6 +111,10 @@ impl NativeTree {
         self.entries.borrow().len() - 1
     }
 
+    pub(crate) fn into_skipped(self) -> Vec<TreeError> {
+        self.access.into_skipped()
+    }
+
     fn node(&self, index: usize) -> Node<'_> {
         Node { tree: self, index }
     }
@@ -125,7 +135,12 @@ impl NativeTree {
         let path = parent.path.as_deref().expect("directory has a path");
         let depth = parent.depth.expect("directory has a depth") + 1;
         self.directory_reads.set(self.directory_reads.get() + 1);
-        let listing = native::children(path, allowance)
+        let is_root = index == ROOT;
+        let listing = native::children(path, is_root, allowance, &self.access)
+            .or_else(|error| {
+                self.access.absorb_listing(error, is_root)?;
+                Ok(Some(Vec::new()))
+            })
             .transpose()?
             .map(|children| {
                 let start = entries.len();
@@ -247,9 +262,15 @@ impl PartialOrd for Node<'_> {
         if !std::ptr::eq(self.tree, other.tree) {
             return None;
         }
-        // Path comparison uses components, so a parent precedes its entire
-        // subtree and sibling names decide order even after out-of-order reads.
         let entries = self.tree.entries.borrow();
-        Some(entries[self.index].path.cmp(&entries[other.index].path))
+        let (a, b) = (&entries[self.index], &entries[other.index]);
+        // Siblings are stored together in name order, and most comparisons
+        // are between siblings, so avoid parsing their paths.
+        if a.parent == b.parent {
+            return Some(self.index.cmp(&other.index));
+        }
+        // Path comparison uses components, so a parent precedes its entire
+        // subtree and names decide order even after out-of-order reads.
+        Some(a.path.cmp(&b.path))
     }
 }

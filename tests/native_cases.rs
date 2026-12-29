@@ -1,5 +1,7 @@
 use std::fs;
 use std::io::ErrorKind;
+#[cfg(unix)]
+use xpath_over_fs::{CompiledQuery, QueryValue};
 use xpath_over_fs::{NativeTree, NodeKind};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -78,14 +80,75 @@ mod unix {
     use std::os::unix::net::UnixListener;
 
     #[test]
-    fn rejects_root_links_even_with_trailing_separators() -> TestResult {
+    fn follows_a_root_link_and_keeps_its_spelling() -> TestResult {
         let temp = tempfile::tempdir()?;
+        let target = temp.path().join("target");
+        fs::create_dir_all(target.join("sub"))?;
+        fs::write(target.join("sub/file"), "hello")?;
+        // Distinguish the target's own timestamp from the link's.
+        let past = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+        fs::File::open(&target)?.set_modified(past)?;
         let link = temp.path().join("link");
-        symlink(temp.path(), &link)?;
-        for path in [link.clone(), link.join(""), link.join(".")] {
-            let error = NativeTree::open(path).err().unwrap();
-            assert_eq!(error.path(), link);
+        symlink("target", &link)?;
+        let chain = temp.path().join("chain");
+        symlink("link", &chain)?;
+        for (path, spelled) in [
+            (link.clone(), &link),
+            (link.join(""), &link),
+            (link.join("."), &link),
+            (chain.clone(), &chain),
+        ] {
+            let tree = NativeTree::open(path)?;
+            let root = tree.root();
+            assert_eq!(root.kind(), NodeKind::Directory);
+            assert_eq!(root.path().as_ref(), Some(spelled));
+            assert_eq!(root.attribute("modified")?.unwrap().value(), "1000");
+            let last = root.preorder().last().unwrap()?;
+            assert_eq!(last.path(), Some(spelled.join("sub/file")));
+            assert_eq!(last.attribute("path")?.unwrap().value(), "sub/file");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn root_links_must_lead_to_a_directory() -> TestResult {
+        let temp = tempfile::tempdir()?;
+        fs::write(temp.path().join("file"), [])?;
+        for (target, kind) in [
+            ("absent", ErrorKind::NotFound),
+            ("file", ErrorKind::NotADirectory),
+        ] {
+            let link = temp.path().join(format!("to-{target}"));
+            symlink(target, &link)?;
+            let error = NativeTree::open(&link).err().unwrap();
             assert_eq!(error.operation(), "validate root");
+            assert_eq!(error.path(), link);
+            assert_eq!(error.io_error().kind(), kind);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_link_inside_a_linked_root_stays_a_leaf() -> TestResult {
+        let temp = tempfile::tempdir()?;
+        let target = temp.path().join("target");
+        fs::create_dir(&target)?;
+        symlink("..", target.join("back"))?;
+        let link = temp.path().join("link");
+        symlink("target", &link)?;
+        // Every evaluation path must agree, streamed, relational and generic.
+        for (source, expected) in [
+            ("count(//file)", 0.0),
+            ("count(//file/preceding-sibling::file)", 0.0),
+            ("count(//symlink)", 1.0),
+            ("count(//node())", 2.0),
+        ] {
+            let query = CompiledQuery::compile(source)?;
+            assert_eq!(
+                query.evaluate(&link)?,
+                QueryValue::Number(expected),
+                "{source}"
+            );
         }
         Ok(())
     }

@@ -362,7 +362,7 @@ fn unavailable_root_is_an_error_even_for_a_scalar_query() -> TestResult {
 
 #[cfg(unix)]
 #[test]
-fn links_are_queryable_leaves_and_cannot_be_supplied_as_roots() -> TestResult {
+fn links_are_queryable_leaves_unless_supplied_as_the_root() -> TestResult {
     use std::os::unix::fs::symlink;
     let temp = tempfile::tempdir()?;
     let root = temp.path();
@@ -387,9 +387,7 @@ fn links_are_queryable_leaves_and_cannot_be_supplied_as_roots() -> TestResult {
         run(root, "string(//file)"),
         QueryValue::String(String::new())
     );
-    assert!(matches!(
-        query.evaluate(root.join("d/back")),
-        Err(EvaluationError::Io(_))
-    ));
+    // The same link resolves only when the caller names it as the root.
+    check_entries(&root.join("d/back"), "//file", &["d/f"]);
     Ok(())
 }

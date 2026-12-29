@@ -10,23 +10,14 @@ use xpath_over_fs::{CompiledQuery, QueryValue, ResultNode};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const REFERENCE: &str = include_str!("../docs/reference-tree.md");
 
-fn cli() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_xpath-over-fs"))
-}
-
 fn xfsq() -> Command {
     Command::new(env!("CARGO_BIN_EXE_xfsq"))
 }
 
 fn query(root: &Path, source: &str, options: &[&str]) -> Output {
-    let run = |mut cmd: Command| cmd.args(options).arg(root).arg(source).output().unwrap();
-    let long = run(cli());
-    let short = run(xfsq());
-    assert_eq!(long.status, short.status, "{source}: {long:?} {short:?}");
-    assert_eq!(long.stdout, short.stdout, "{source}");
-    let expected = String::from_utf8_lossy(&long.stderr).replacen("xpath-over-fs: ", "xfsq: ", 1);
-    assert_eq!(short.stderr, expected.as_bytes(), "{source}");
-    long
+    let mut command = xfsq();
+    command.args(options).arg(root).arg(source);
+    command.output().unwrap()
 }
 
 fn success(output: Output) -> Vec<u8> {
@@ -39,7 +30,7 @@ fn failure(output: Output, code: i32, message: &str) {
     assert_eq!(output.status.code(), Some(code), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let diagnostic = String::from_utf8(output.stderr).unwrap();
-    assert!(diagnostic.starts_with("xpath-over-fs: "), "{diagnostic}");
+    assert!(diagnostic.starts_with("xfsq: "), "{diagnostic}");
     assert!(diagnostic.contains(message), "{diagnostic}");
 }
 
@@ -103,7 +94,7 @@ fn every_reference_expression_matches_library_values_and_order() -> TestResult {
         assert_eq!(stdout, expected(&value).as_bytes(), "{source}");
         let implicit = xfsq().current_dir(&fixture.root).arg(&source).output()?;
         // The OS can expand an intermediate alias such as /var when changing cwd.
-        let explicit = cli()
+        let explicit = xfsq()
             .current_dir(&fixture.root)
             .args([".", &source])
             .output()?;
@@ -218,15 +209,14 @@ fn mixed_nodes_and_scalar_edge_cases_have_stable_records() -> TestResult {
 
 #[test]
 fn help_version_and_argument_errors_are_separate_from_evaluation() -> TestResult {
-    let help = success(cli().arg("--help").output()?);
+    let help = success(xfsq().arg("--help").output()?);
     assert!(String::from_utf8(help)?.contains("--max-depth"));
     assert_eq!(
-        success(cli().arg("-V").output()?),
-        concat!("xpath-over-fs ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+        success(xfsq().arg("-V").output()?),
+        concat!("xfsq ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
     );
     for args in [
         &[][..],
-        &["."],
         &["--"],
         &["--bogus", ".", "/"],
         &[".", "/", "extra"],
@@ -237,11 +227,11 @@ fn help_version_and_argument_errors_are_separate_from_evaluation() -> TestResult
         &["--max-entries=1.5", ".", "/"],
         &["--max-entries=9999999999999999999999", ".", "/"],
     ] {
-        failure(cli().args(args).output()?, 2, "--help");
+        failure(xfsq().args(args).output()?, 2, "--help");
     }
     let temp = tempfile::tempdir()?;
     fs::create_dir(temp.path().join("-root"))?;
-    let output = cli()
+    let output = xfsq()
         .current_dir(temp.path())
         .args(["--", "-root", "string(/directory/@name)"])
         .output()?;
@@ -284,7 +274,7 @@ fn unusual_paths_and_attribute_values_cannot_split_records() -> TestResult {
     raw.push(0);
     assert_eq!(success(query(root, "//file", &["--null"])), raw);
     let invalid = std::ffi::OsStr::from_bytes(b"\xff");
-    failure(cli().arg(root).arg(invalid).output()?, 2, "Unicode");
+    failure(xfsq().arg(root).arg(invalid).output()?, 2, "Unicode");
     Ok(())
 }
 
@@ -302,23 +292,31 @@ fn non_unicode_root_and_filename_round_trip_as_native_bytes() -> TestResult {
     let mut raw = file.as_os_str().as_bytes().to_vec();
     raw.push(0);
     assert_eq!(success(query(&root, "//file", &["-0"])), raw);
-    failure(query(&root, "//file/@name", &[]), 1, "encode attribute");
+    for (options, message) in [
+        (&[][..], "skipped: encode attribute"),
+        (&["--strict"], "xfsq: encode attribute"),
+    ] {
+        failure(query(&root, "//file/@name", options), 1, message);
+    }
     Ok(())
 }
 
 #[cfg(unix)]
 #[test]
-fn linked_root_and_denied_late_subtree_never_emit_partial_success() -> TestResult {
+fn linked_root_is_followed_and_strict_mode_never_emits_partial_success() -> TestResult {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let fixture = Reference::new()?;
     let root = &fixture.root;
     let link = root.with_file_name("link");
     symlink(root, &link)?;
-    failure(query(&link, "/directory", &[]), 1, "validate root");
+    assert_eq!(
+        success(query(&link, "/directory/file[1]", &[])),
+        format!("{}\n", ordinary_path(&link.join("Cargo.toml"))).as_bytes()
+    );
     let denied = root.join("vendor/dep");
     fs::set_permissions(&denied, fs::Permissions::from_mode(0o000))?;
     let result = CompiledQuery::compile("//file")?.evaluate(root);
-    let output = query(root, "//file", &[]);
+    let output = query(root, "//file", &["--strict"]);
     fs::set_permissions(&denied, fs::Permissions::from_mode(0o700))?;
     match result {
         Err(xpath_over_fs::EvaluationError::Io(error)) => {
@@ -344,14 +342,10 @@ fn linked_root_and_denied_late_subtree_never_emit_partial_success() -> TestResul
 mod sinks;
 
 #[test]
-fn short_command_identifies_itself_and_accepts_an_implicit_root() -> TestResult {
+fn command_identifies_itself_and_accepts_an_implicit_root() -> TestResult {
     let help = String::from_utf8(success(xfsq().arg("-h").output()?))?;
     assert!(
         help.contains("Usage: xfsq") && help.contains("[ROOT]") && !help.contains("xpath-over-fs")
-    );
-    assert_eq!(
-        success(xfsq().arg("-V").output()?),
-        concat!("xfsq ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
     );
     assert_eq!(success(xfsq().args(["--", "-2"]).output()?), b"-2\n");
     let missing = xfsq().output()?;
@@ -365,7 +359,7 @@ fn short_command_identifies_itself_and_accepts_an_implicit_root() -> TestResult 
     assert_eq!(
         success(implicit),
         success(
-            cli()
+            xfsq()
                 .current_dir(&fixture.root)
                 .args(["--null", ".", "//file"])
                 .output()?
@@ -373,6 +367,9 @@ fn short_command_identifies_itself_and_accepts_an_implicit_root() -> TestResult 
     );
     Ok(())
 }
+
+#[path = "cli/partial.rs"]
+mod partial;
 
 #[path = "cli/diagnostics.rs"]
 mod diagnostics;

@@ -4,7 +4,7 @@
 mod common;
 
 use super::*;
-use crate::{CompiledQuery, EvaluationError, QueryLimits, QueryValue};
+use crate::{CompiledQuery, ErrorPolicy, EvaluationError, QueryLimits, QueryValue};
 use common::Reference;
 use std::io;
 
@@ -116,6 +116,20 @@ fn over_budget_listing_is_never_cached_as_a_partial_directory() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn siblings_are_ordered_by_position_without_comparing_paths() -> TestResult {
+    let fixture = Reference::new()?;
+    let tree = NativeTree::open(&fixture.root)?;
+    let children: Vec<_> = tree.root().children()?.collect();
+    // A listing is stored in name order, so its indices already decide.
+    for child in &children {
+        tree.entries.borrow_mut()[child.index].path = None;
+    }
+    assert!(children.len() > 2);
+    assert!(children.is_sorted_by(|a, b| a < b));
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn native_paths_survive_until_unicode_is_requested() -> TestResult {
@@ -144,5 +158,85 @@ fn native_paths_survive_until_unicode_is_requested() -> TestResult {
         );
     }
     assert_eq!(tree.metadata_reads(), 0);
+    Ok(())
+}
+
+fn skipping(root: &Path) -> NativeTree {
+    NativeTree::open_with(root, native::Access::new(ErrorPolicy::Skip, &[])).unwrap()
+}
+
+#[test]
+fn entries_deleted_after_listing_lose_metadata_and_children_without_a_report() -> TestResult {
+    let number = QueryValue::Number;
+    for (source, expected) in [
+        ("count(//file)", number(6.0)),
+        ("sum(//file/@size)", number(0.0)),
+        ("count(//file/@size)", number(5.0)),
+        ("count(//file[@size != 1])", number(5.0)),
+        ("count(//file[@size])", number(5.0)),
+        ("count(//file[@readonly])", number(5.0)),
+        ("count(//file[@modified])", number(5.0)),
+        ("count(//file/@*[.='main.rs'])", number(1.0)),
+    ] {
+        let fixture = Reference::new()?;
+        let tree = skipping(&fixture.root);
+        // Discover src/main.rs and tests, but do not list tests yet.
+        for node in tree.root().preorder() {
+            if node?.path().unwrap().ends_with("tests") {
+                break;
+            }
+        }
+        std::fs::remove_file(fixture.root.join("src/main.rs"))?;
+        std::fs::remove_dir_all(fixture.root.join("tests"))?;
+        assert_eq!(run(&tree, source)?, expected, "{source}");
+        assert!(tree.into_skipped().is_empty(), "{source}");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_replaced_by_a_link_is_reported_not_followed() -> TestResult {
+    let fixture = Reference::new()?;
+    let tree = skipping(&fixture.root);
+    assert_eq!(tree.root().children()?.len(), 5);
+    let path = fixture.root.join("tests");
+    std::fs::remove_dir_all(&path)?;
+    std::os::unix::fs::symlink("src", &path)?;
+    assert_eq!(run(&tree, "count(//file)")?, QueryValue::Number(6.0));
+    let skipped = tree.into_skipped();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0].path(), path);
+    assert_eq!(skipped[0].io_error().kind(), io::ErrorKind::NotADirectory);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn an_undecodable_name_is_absent_and_reported_once() -> TestResult {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join(OsStr::from_bytes(b"\xff.rs"));
+    for (source, count, reports) in [
+        ("count(//file[@extension='rs'])", 1.0, 0),
+        ("count(//file[@name])", 0.0, 1),
+        ("count(//file[@name != 'a' or @stem != 'a'])", 0.0, 1),
+        ("count(//file/@path | //file/@name)", 0.0, 1),
+    ] {
+        let tree = skipping(temp.path());
+        let mut entries = tree.entries.borrow_mut();
+        entries.push(Entry::native(path.clone(), NodeKind::File, ROOT, 1));
+        entries[ROOT].children = Some(Ok(ROOT + 1..ROOT + 2));
+        drop(entries);
+        assert_eq!(run(&tree, source)?, QueryValue::Number(count), "{source}");
+        let skipped = tree.into_skipped();
+        assert_eq!(skipped.len(), reports, "{source}");
+        assert!(
+            skipped
+                .iter()
+                .all(|e| e.is_encoding_error() && e.path() == path)
+        );
+    }
     Ok(())
 }
