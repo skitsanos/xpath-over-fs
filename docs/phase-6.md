@@ -1,6 +1,6 @@
 # Phase 6 qualification
 
-Version **0.2.2** passes local qualification on macOS and Linux. Native Windows execution remains open in [XFS-014](issues/XFS-014.md). The [original review](review.md) records the starting point. The versions below are local Cargo manifest and lockfile updates.
+Version **0.2.2** passed local qualification on macOS and Linux and [native Windows and Linux CI](issues/XFS-014.md). The [original review](review.md) records the starting point. The versions below are local Cargo manifest and lockfile updates.
 
 | Version | Ticket | Change and focused verification |
 |---|---|---|
@@ -66,7 +66,20 @@ Both hosts used Rust 1.101.0. Default and all-feature Clippy and warning-denied 
 
 Both commands installed into a clean temporary prefix. The unpacked local crate passed all 117 release tests with all features on macOS, including the private evaluator and its license in the archive. Cargo still warns about missing project license and URL metadata. No publication was attempted.
 
-Windows GNU all-target compilation and Clippy passed with all features. There was no native Windows host. The manual workflow in `.github/workflows/native.yml` runs the following matrix and records host details. On Windows, run on a local volume with junction support and symlink privileges. Check the log for a symlink privilege skip. Unknown reparse tags require an available native fixture. The tests also exercise unavailable timestamps by injecting an unsupported result independently of the volume.
+### Hosted native qualification
+
+The [native workflow](../.github/workflows/native.yml) ran on [a8bb610](https://github.com/skitsanos/xpath-over-fs/commit/a8bb610e473605e5b8619277e32a1682b7d4f2c4). Both XFS-014 targets passed formatting, Clippy and all four locked suites on x86-64 with Rust 1.100.1. Counts include doctests and apply to both debug and release. Neither job ignored any tests.
+
+| Host | Default | All features | Controls |
+|---|---:|---:|---|
+| [Windows Server 2025](https://github.com/skitsanos/xpath-over-fs/actions/runs/52484606021/job/162367376863), MSVC, NTFS, elevated administrator | 86 | 96 | Root and child junctions, file and directory symlinks, case-sensitive matching, volume roots, slash paths and both commands' unpaired-surrogate handling passed. |
+| [Ubuntu 26.04.1](https://github.com/skitsanos/xpath-over-fs/actions/runs/52484606021/job/162367376911), ext4, UID 1001 | 109 | 122 | Mode 000 denied directory listing and control file access. Access-time and invalid filename controls passed. |
+
+Windows listed the symlink privilege as disabled by default. Both link types were created successfully in each suite and there was no privilege skip. The suite did not exercise an unknown reparse tag. Unsupported timestamps were tested by injection on both hosts.
+
+### Reproduction
+
+Dispatch the native workflow on the revision to qualify. For a local run, use an ordinary Unix account or a Windows volume with junction support and symlink creation rights. Inspect the logs for skipped controls. Run benchmarks separately after the test matrix.
 
 ```sh
 cargo fmt --check
