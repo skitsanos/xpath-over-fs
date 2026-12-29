@@ -138,6 +138,7 @@ The public library owns the query and result types. Keep evaluator-specific trai
 | 5 · Optional extensions | Evaluate [explicit content search](content-xfs-008.md) and a [thin command-line client](cli.md) independently | [XFS-008](issues/XFS-008.md), [XFS-009](issues/XFS-009.md) |
 | 6 · Review follow-ups | [Retest corrections and document remaining platform gaps](phase-6.md) | [XFS-010 through XFS-017, XFS-023 through XFS-028](#review-follow-ups) |
 | 7 · Agent usage and MCP | [Qualify bounded, read-only agent queries](#6-agent-usage-and-mcp) and measure their cost against equivalent filesystem operations | [XFS-018](issues/XFS-018.md), [XFS-019](issues/XFS-019.md), [XFS-020](issues/XFS-020.md), [XFS-021](issues/XFS-021.md), [XFS-022](issues/XFS-022.md) |
+| 8 · Distribution | [Build, verify and publish native archives and checksums from version tags](releases.md) | [XFS-029](issues/XFS-029.md) |
 
 ### Review follow-ups
 
