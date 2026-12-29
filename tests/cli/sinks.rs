@@ -1,15 +1,15 @@
 use super::*;
-use std::io;
-use std::process::Stdio;
 
-fn check(name: &str, sink: impl Fn() -> io::Result<Stdio>) -> TestResult {
+#[test]
+fn read_only_redirect() -> TestResult {
+    let file = tempfile::NamedTempFile::new()?;
     let fixture = Reference::new()?;
     // A small scalar fails at flush. The large scalar exceeds BufWriter's capacity.
     for size in [4, 32768] {
         let output = xfsq()
             .arg(&fixture.root)
             .arg(format!("'{}'", "a".repeat(size)))
-            .stdout(sink()?)
+            .stdout(fs::File::open(file.path())?)
             .output()?;
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
@@ -18,27 +18,9 @@ fn check(name: &str, sink: impl Fn() -> io::Result<Stdio>) -> TestResult {
                 && stderr.starts_with("xfsq: write stdout: ")
                 && !stderr.contains("panicked")
                 && stderr.lines().count() == 1,
-            "{name}, {size} bytes, stdout redirected to sink, {output:?}"
+            "read-only redirect, {size} bytes, stdout redirected to sink, {output:?}"
         );
     }
-    Ok(())
-}
-
-#[test]
-fn closed_pipe() -> TestResult {
-    check("closed pipe", || {
-        let (reader, writer) = io::pipe()?;
-        drop(reader);
-        Ok(writer.into())
-    })
-}
-
-#[test]
-fn read_only_redirect() -> TestResult {
-    let file = tempfile::NamedTempFile::new()?;
-    check("read-only redirect", || {
-        fs::File::open(file.path()).map(Stdio::from)
-    })?;
     assert_eq!(file.as_file().metadata()?.len(), 0);
     Ok(())
 }

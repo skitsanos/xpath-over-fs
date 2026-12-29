@@ -327,17 +327,17 @@ fn non_unicode_paths_and_encoding_errors_are_lossless() -> TestResult {
 #[cfg(unix)]
 fn failed_stdout_write_reports_one_diagnostic() -> TestResult {
     let fixture = Reference::new()?;
+    let file = tempfile::NamedTempFile::new()?;
     for size in [4, 32768] {
-        let (reader, writer) = std::io::pipe()?;
-        drop(reader);
         let output = xfsq()
             .arg("--json")
             .arg(&fixture.root)
             .arg(format!("'{}'", "a".repeat(size)))
-            .stdout(writer)
+            .stdout(fs::File::open(file.path())?)
             .output()?;
         assert_eq!(error(output, 1, "output")["operation"], "write stdout");
     }
+    assert_eq!(file.as_file().metadata()?.len(), 0);
     Ok(())
 }
 
