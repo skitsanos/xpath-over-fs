@@ -1,0 +1,166 @@
+//! Modern, per-request MCP over line-delimited JSON-RPC.
+use crate::{Fault, fault, policy::Policy, tools, tools::Action};
+use rmcp::model::{
+    CallToolResult, DiscoverResult, Implementation, ProtocolVersion, RequestMetaObject,
+    ServerCapabilities,
+};
+use serde_json::{Value, json};
+use std::io::{self, BufRead, Write};
+
+pub enum Request<'a> {
+    Ignore,
+    Cancel(&'a Value),
+    Reply(Value),
+    Call {
+        id: Value,
+        client: String,
+        action: Action<'a>,
+    },
+}
+
+fn rpc_error(id: &Value, code: i32, message: &str) -> Value {
+    let mut error = json!({"jsonrpc":"2.0","error":{"code":code,"message":message}});
+    if !id.is_null() {
+        error["id"] = id.clone()
+    }
+    error
+}
+
+fn result(id: &Value, mut body: Value) -> Value {
+    body["resultType"] = json!("complete");
+    json!({"jsonrpc":"2.0","id":id,"result":body})
+}
+
+pub fn tool_result(id: &Value, answer: Result<Value, Fault>) -> Value {
+    let reply = match answer {
+        Ok(data) => CallToolResult::structured(data),
+        Err(error) => CallToolResult::structured_error(json!({"version":1,"error":error})),
+    };
+    result(id, json!(reply))
+}
+
+fn discover() -> Value {
+    let info = Implementation::new("xfsq-mcp", env!("CARGO_PKG_VERSION"));
+    let mut capabilities = ServerCapabilities::default();
+    capabilities.tools = Some(Default::default());
+    json!(
+        DiscoverResult::new(vec![ProtocolVersion::V_2026_07_28], capabilities)
+            .with_server_info(info)
+    )
+}
+
+pub fn dispatch<'a>(request: &'a Value, policy: &Policy) -> Request<'a> {
+    use Request::*;
+    let invalid = || Reply(rpc_error(&Value::Null, -32600, "Invalid request"));
+    let Some(method) = request["method"].as_str() else {
+        return invalid();
+    };
+    if request["jsonrpc"] != "2.0"
+        || request.get("result").is_some()
+        || request.get("error").is_some()
+    {
+        return invalid();
+    }
+    let params = &request["params"];
+    let Some(id) = request.get("id") else {
+        return if method == "notifications/cancelled" {
+            Cancel(&params["requestId"])
+        } else {
+            Ignore
+        };
+    };
+    if !(id.is_i64() || id.is_string()) || id.to_string().len() > 128 {
+        return invalid();
+    }
+    let bad_params = || Reply(rpc_error(id, -32602, "Invalid params"));
+    let Ok(meta) = serde_json::from_value::<RequestMetaObject>(params["_meta"].clone()) else {
+        return bad_params();
+    };
+    let Some(version) = meta.protocol_version() else {
+        return bad_params();
+    };
+    if version != ProtocolVersion::V_2026_07_28 {
+        let mut reply = rpc_error(id, -32022, "Unsupported protocol version");
+        reply["error"]["data"] =
+            json!({"supported":[ProtocolVersion::V_2026_07_28],"requested":version});
+        return Reply(reply);
+    }
+    if !meta.missing_required_keys(&version).is_empty() {
+        return bad_params();
+    }
+    let client = json!(meta.client_info()).to_string();
+    match method {
+        "server/discover" => Reply(result(id, discover())),
+        "ping" => Reply(result(id, json!({}))),
+        "tools/list" if params.get("cursor").is_some() => bad_params(),
+        "tools/list" => Reply(result(id, tools::list(policy))),
+        "tools/call" => {
+            let Some(name) = params["name"].as_str() else {
+                return bad_params();
+            };
+            if !matches!(name, "fs_query" | "fs_describe" | "fs_validate") {
+                return Reply(rpc_error(id, -32602, "Unknown tool"));
+            }
+            if params
+                .as_object()
+                .unwrap()
+                .keys()
+                .any(|k| !matches!(k.as_str(), "name" | "arguments" | "_meta"))
+            {
+                return bad_params();
+            }
+            static EMPTY: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| json!({}));
+            match tools::action(name, params.get("arguments").unwrap_or(&EMPTY), policy) {
+                Ok(action) => Call {
+                    id: id.clone(),
+                    client,
+                    action,
+                },
+                Err(error) => Reply(tool_result(id, Err(error))),
+            }
+        }
+        _ => Reply(rpc_error(id, -32601, "Method not found")),
+    }
+}
+
+// Read at most one bounded record. Drain an oversized line without allocating it.
+pub fn read(reader: &mut impl BufRead, limit: usize) -> io::Result<Option<Result<Value, Value>>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    if reader
+        .take(limit as u64 + 1)
+        .read_until(b'\n', &mut bytes)?
+        == 0
+    {
+        return Ok(None);
+    }
+    if bytes.len() > limit {
+        if !bytes.ends_with(b"\n") {
+            reader.skip_until(b'\n')?;
+        }
+        return Ok(Some(Err(rpc_error(
+            &Value::Null,
+            -32600,
+            "Request too large",
+        ))));
+    }
+    Ok(Some(serde_json::from_slice(&bytes).map_err(|_| {
+        rpc_error(&Value::Null, -32700, "Parse error")
+    })))
+}
+
+pub fn send(message: Value, policy: &Policy) -> io::Result<()> {
+    let mut data = serde_json::to_vec(&message)?;
+    if data.len() + 1 > policy.limits.response_bytes {
+        let error = if message["result"].get("isError").is_some() {
+            tool_result(&message["id"], Err(fault("response_limit")))
+        } else {
+            rpc_error(&message["id"], -32603, "Response too large")
+        };
+        data = serde_json::to_vec(&error)?;
+    }
+    data.push(b'\n');
+    let mut out = io::stdout().lock();
+    out.write_all(&data)?;
+    out.flush()
+}

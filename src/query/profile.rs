@@ -179,7 +179,7 @@ impl Validator<'_> {
                     format!("unknown attribute @{name}"),
                 ));
             }
-        } else if !matches!(name, "directory" | "file" | "symlink" | "other") {
+        } else if !ENTRY_KINDS.contains(&name) {
             return Err(self.error(
                 Kind::UnknownEntryKind,
                 name,
@@ -230,15 +230,52 @@ fn qualified(name: &QName) -> String {
     }
 }
 
+pub const ENTRY_KINDS: &[&str] = &["directory", "file", "symlink", "other"];
+
+const FUNCTIONS: &[(&[&str], usize, usize)] = &[
+    (&["position", "last", "true", "false"], 0, 0),
+    (
+        &[
+            "name",
+            "string",
+            "string-length",
+            "normalize-space",
+            "number",
+        ],
+        0,
+        1,
+    ),
+    (
+        &[
+            "count", "sum", "boolean", "not", "floor", "ceiling", "round",
+        ],
+        1,
+        1,
+    ),
+    (
+        &[
+            "contains",
+            "starts-with",
+            "substring-before",
+            "substring-after",
+        ],
+        2,
+        2,
+    ),
+    (&["concat"], 2, usize::MAX),
+    (&["substring"], 2, 3),
+    (&["translate"], 3, 3),
+];
+
+pub fn function_names() -> impl Iterator<Item = &'static str> {
+    FUNCTIONS
+        .iter()
+        .flat_map(|(names, _, _)| names.iter().copied())
+}
+
 fn signature(name: &str) -> Option<std::ops::RangeInclusive<usize>> {
-    Some(match name {
-        "position" | "last" | "true" | "false" => 0..=0,
-        "name" | "string" | "string-length" | "normalize-space" | "number" => 0..=1,
-        "count" | "sum" | "boolean" | "not" | "floor" | "ceiling" | "round" => 1..=1,
-        "contains" | "starts-with" | "substring-before" | "substring-after" => 2..=2,
-        "concat" => 2..=usize::MAX,
-        "substring" => 2..=3,
-        "translate" => 3..=3,
-        _ => return None,
-    })
+    FUNCTIONS
+        .iter()
+        .find(|(names, _, _)| names.contains(&name))
+        .map(|(_, min, max)| *min..=*max)
 }

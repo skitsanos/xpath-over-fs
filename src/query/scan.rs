@@ -22,7 +22,7 @@ struct Scan<'a> {
 
 pub(super) fn evaluate(
     plan: Plan<'_>,
-    root: &Path,
+    root: PathBuf,
     limits: QueryLimits,
     access: &Access,
 ) -> Result<(QueryValue, EvaluationStats), EvaluationError> {
@@ -33,7 +33,7 @@ pub(super) fn evaluate(
 
 fn evaluate_with_size(
     plan: Plan<'_>,
-    root: &Path,
+    root: impl Into<PathBuf>,
     limits: QueryLimits,
     access: &Access,
     read_size: impl FnMut(&Path) -> Result<u64, TreeError>,
@@ -41,7 +41,7 @@ fn evaluate_with_size(
     let mut scan = Scan {
         plan,
         pending: vec![ResultEntry {
-            path: native::root_path(root)?,
+            path: root.into(),
             kind: NodeKind::Directory,
             depth: 0,
         }],

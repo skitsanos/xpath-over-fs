@@ -18,6 +18,11 @@ pub struct QueryLimits {
 }
 
 impl QueryLimits {
+    pub(crate) fn resolve_root(self, root: &Path) -> Result<PathBuf, EvaluationError> {
+        self.check_root(root)?;
+        Ok(crate::native::root_path(root)?)
+    }
+
     fn check_root(self, root: &Path) -> Result<(), EvaluationError> {
         if self.max_entries == Some(0) {
             return Err(EvaluationError::EntryLimit {
@@ -254,8 +259,18 @@ impl CompiledQuery {
         root: impl AsRef<Path>,
         options: &QueryOptions,
     ) -> Result<Evaluation, EvaluationError> {
-        let (root, limits) = (root.as_ref(), options.limits);
-        limits.check_root(root)?;
+        let root = options.limits.resolve_root(root.as_ref())?;
+        self.evaluate_resolved(root, options)
+    }
+
+    // Both output modes use the same validated root and traversal. Structured
+    // output retains the exact base for relative paths, including terminal "..".
+    pub(crate) fn evaluate_resolved(
+        &self,
+        root: PathBuf,
+        options: &QueryOptions,
+    ) -> Result<Evaluation, EvaluationError> {
+        let limits = options.limits;
         let access = Access::new(options.on_error, &options.exclude);
         if let Some(plan) = plan::select(&self.expression) {
             let (value, stats) = scan::evaluate(plan, root, limits, &access)?;
@@ -265,7 +280,7 @@ impl CompiledQuery {
                 skipped: access.into_skipped(),
             });
         }
-        let tree = NativeTree::open_with(root, access)?;
+        let tree = NativeTree::from_root(root, access);
         let value = match relations::select(&self.expression) {
             Some(relation) => relation.evaluate(&tree, limits)?,
             None => self.evaluate_tree(&tree, limits)?,

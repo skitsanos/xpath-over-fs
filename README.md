@@ -2,7 +2,7 @@
 
 Query an existing directory tree from Rust using a [subset of XPath 1.0](docs/PRD.md#3-supported-xpath-expressions). By default the library reads directory listings and metadata without opening file contents. There is no import, XML serialization or persistent index.
 
-Version 0.3.1 fixes [misleading reports from interrupted directory listings](docs/issues/XFS-028.md). Version 0.3.0 added partial results, name exclusions and support for a link supplied as the root, and installs only `xfsq`. See the [records](docs/PRD.md#review-follow-ups). [Phase 6](docs/phase-6.md) covers 0.2.2. Version 0.1.0 passed [local qualification on Apple Silicon macOS](docs/qualification-0.1.0.md). For local development, use a Cargo path dependency pointing to this checkout.
+Version 0.4.0 adds [opt-in JSON output](docs/json.md) with a [versioned schema](docs/xfsq-v1.schema.json) for results, skipped entries and errors. See the [implementation ledger](docs/PRD.md#5-implementation-phases-and-issue-ledger) for earlier releases. For local development, use a Cargo path dependency pointing to this checkout.
 
 ## Run from the shell
 
@@ -13,6 +13,7 @@ cargo install --locked --path .
 xfsq "//file[@extension='rs']"
 xfsq src 'sum(//file/@size)'
 xfsq --exclude target --exclude .git "//file[@size=0]"
+xfsq --json --strict src 'count(//file)'
 ```
 
 To run it without installing, use Cargo.
@@ -22,7 +23,11 @@ cargo run --quiet --locked -- . "//file[@extension='rs'][@size > 0]"
 cargo run --quiet --locked -- --max-depth 1 . 'count(/directory/file)'
 ```
 
-The command accepts an optional root and a quoted XPath expression. It prints absolute entry paths by default. Entries it cannot read are reported on standard error and the remaining results are printed with exit code 1. Use `--strict` to print nothing in that case. Use `-0` for NUL-terminated paths in pipelines. The CLI always uses the metadata-only API. See the [command guide](docs/cli.md) for installation, limits, output formats and exit codes.
+The command accepts an optional root and a quoted XPath expression. It prints absolute entry paths by default. Use `-0` for NUL-terminated paths or `--json` for typed results and relative paths. Skipped entries cause exit 1. Text and NUL modes report them on stderr. JSON includes them with the partial result on stdout. Use `--strict` to fail without results in that case. The CLI always uses the metadata-only API. See the [command guide](docs/cli.md) for installation, limits, output formats and exit codes.
+
+## Query folders with an agent
+
+Find folders with annual reports, add up the sizes of photos or locate empty archive folders. The [agent guide](docs/agent-guide.md) walks through one query and shows how to handle partial answers. The [query cookbook](skills/xfsq/references/cookbook.md) includes expected results for everyday folders and software projects. The [reusable xfsq skill](skills/xfsq/SKILL.md) works with the installed command and bundles the cookbook.
 
 ## Use the Rust library
 

@@ -22,7 +22,7 @@ The nearest-project query returns a deduplicated set of directories. It does not
 
 **First release boundary.** Deliver an embeddable Rust library with a documented XPath subset, deterministic results and explicit failures. Content search, optimized execution and a CLI have separate follow-up issues. Writes, link following, remote backends, XML storage, live queries and an MCP server are outside this release.
 
-[Phase 7](#6-agent-usage-and-mcp) proposes a local Model Context Protocol (MCP) server and structured output for agents. The existing CLI already supports read-only metadata queries.
+[Phase 7](#6-agent-usage-and-mcp) delivers structured output for agents and proposes a local Model Context Protocol (MCP) server. The CLI supports read-only metadata queries.
 
 ## 2. Observable filesystem model
 
@@ -177,7 +177,7 @@ Each record contains a title, status, phase, dependencies, scope, acceptance cri
 
 ### Using xfsq today
 
-Version 0.3.1 supports the following [CLI](cli.md) workflows. The tables abbreviate absolute output paths relative to the example tree.
+Version 0.4.0 supports the following [CLI](cli.md) workflows. The [agent guide](agent-guide.md), [tested cookbook](../skills/xfsq/references/cookbook.md) and [reusable skill](../skills/xfsq/SKILL.md) cover the shipped command. The tables abbreviate absolute output paths relative to the example tree.
 
 #### Documents, photos and archives
 
@@ -211,7 +211,7 @@ Run from the [reference tree](reference-tree.md) root.
 
 ### Proposed architecture
 
-Everything below is planned. Keep `xfsq` usable without MCP dependencies. Provide a separate opt-in Rust executable, provisionally `xfsq-mcp`, launched by the agent host for one trusted local client. No network listener, persistent index, writes, content predicates or generic shell tool.
+The MCP server is planned. Keep `xfsq` usable without MCP dependencies. Provide a separate opt-in Rust executable, provisionally `xfsq-mcp`, launched by the agent host for one trusted local client. No network listener, persistent index, writes, content predicates or generic shell tool.
 
 | Component | Responsibility |
 |---|---|
@@ -237,9 +237,9 @@ An agent unfamiliar with the profile can use `fs_describe` once, then validate a
 
 ### Results and errors
 
-#### Planned CLI JSON
+#### CLI JSON
 
-Add opt-in `--json` to `xfsq`, mutually exclusive with `--null`. Keep existing text and NUL modes unchanged. For a query, emit one UTF-8 JSON object followed by LF on the indicated stream. Leave the other stream empty. The CLI never paginates.
+The [JSON mode](json.md) in `xfsq` 0.4.0 implements the [version 1 schema](xfsq-v1.schema.json). Select `--json` without `--null`. Existing text and NUL modes retain their formats. Each query emits one UTF-8 JSON object followed by LF on the indicated stream and leaves the other stream empty. The CLI never paginates.
 
 | Outcome | Exit | Stream | Required fields in version 1 |
 |---|---|---|---|
@@ -285,6 +285,6 @@ Paginate only a successfully evaluated, bounded, owned node list. Validate that 
 
 ### Delivery and acceptance
 
-Start the [agent guide and skill](issues/XFS-018.md) independently of the [JSON contract](issues/XFS-019.md). Build the [stdio adapter](issues/XFS-020.md) on that contract. Keep it experimental until [workspace and resource enforcement](issues/XFS-021.md) passes. Finish with [agent qualification](issues/XFS-022.md) on Linux, macOS and Windows.
+The [agent guide and skill](issues/XFS-018.md) work independently of the [JSON contract](issues/XFS-019.md). Build the [stdio adapter](issues/XFS-020.md) on that contract. Keep it experimental until [workspace and resource enforcement](issues/XFS-021.md) passes. Finish with [agent qualification](issues/XFS-022.md) on Linux, macOS and Windows.
 
 Require agreement with the library on fixture results, ordering, errors and limits. Compare equivalent directory-listing and metadata workflows with CLI and MCP queries. Report calls, returned bytes, elapsed time and traversal work, including setup and pagination. Report unfavorable results too. Correctness and bounded execution are release conditions.

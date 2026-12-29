@@ -66,13 +66,7 @@ impl Handle<'_> {
         if let Some(name) = self.attribute {
             return Some(name);
         }
-        match self.entry.kind() {
-            NodeKind::Document => None,
-            NodeKind::Directory => Some("directory"),
-            NodeKind::File => Some("file"),
-            NodeKind::Symlink => Some("symlink"),
-            NodeKind::Other => Some("other"),
-        }
+        self.entry.kind().local_name()
     }
 
     fn value(self, name: &str) -> Result<String, EvaluationError> {

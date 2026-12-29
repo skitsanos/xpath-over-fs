@@ -20,6 +20,18 @@ pub enum NodeKind {
     Other,
 }
 
+impl NodeKind {
+    pub(crate) fn local_name(self) -> Option<&'static str> {
+        match self {
+            Self::Document => None,
+            Self::Directory => Some("directory"),
+            Self::File => Some("file"),
+            Self::Symlink => Some("symlink"),
+            Self::Other => Some("other"),
+        }
+    }
+}
+
 const DOCUMENT: usize = 0;
 const ROOT: usize = 1;
 
@@ -75,14 +87,17 @@ impl NativeTree {
     }
 
     pub(crate) fn open_with(path: &Path, access: native::Access) -> Result<Self, TreeError> {
-        let path = native::root_path(path)?;
+        Ok(Self::from_root(native::root_path(path)?, access))
+    }
+
+    pub(crate) fn from_root(path: PathBuf, access: native::Access) -> Self {
         let root = Entry::native(path, NodeKind::Directory, DOCUMENT, 0);
-        Ok(Self {
+        Self {
             entries: RefCell::new(vec![Entry::document(), root]),
             access,
             metadata_reads: Cell::new(0),
             directory_reads: Cell::new(0),
-        })
+        }
     }
 
     /// The synthetic document, which has no filesystem path or parent.

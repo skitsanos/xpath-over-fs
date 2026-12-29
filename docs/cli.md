@@ -45,6 +45,10 @@ xfsq --max-depth=8 --max-entries=50000 . 'boolean(//file)'
 xfsq --exclude node_modules --exclude .git . '//file[@size=0]'
 ```
 
+## Agent workflows
+
+See the [agent guide](agent-guide.md) for a one-call example, safe argument passing and decisions on incomplete results. The [query cookbook](../skills/xfsq/references/cookbook.md) pairs each command with its expected output. Copy the full [xfsq skill](../skills/xfsq/SKILL.md) directory to reuse these recipes with a shell-capable agent.
+
 ## Arguments and limits
 
 ```text
@@ -59,6 +63,7 @@ Supply options before `ROOT`. Use `--` before a root starting with a dash, for e
 | `--max-entries N` | Maximum number of discovered entries. The supplied directory counts once. |
 | `--exclude NAME` | Leave out every entry with this exact name, along with everything below it. Repeat for more names. |
 | `--strict` | Print no results if anything the query needs cannot be read. |
+| `--json` | Emit a [versioned JSON response](json.md) with typed values, relative paths and diagnostics. Incompatible with `--null`. |
 | `-0`, `--null` | Write NUL-terminated entry paths for automation. |
 | `-h`, `--help` | Show usage and exit. |
 | `-V`, `--version` | Show the package version and exit. |
@@ -87,6 +92,16 @@ An empty string produces one blank line. The query `//file/@path` returns attrib
 
 Backslash, LF, CR and tab in names or values print as `\\`, `\n`, `\r` and `\t`. Other controls and Unicode line separators print as `\u{hex}`. Undecodable Unix filename bytes print as `\xHH`, and unpaired Windows UTF-16 units as `\u{hex}`. An attribute that needs an unencodable name, such as `@name`, is [skipped and reported](#unreadable-entries).
 
+### JSON for programs
+
+Run `xfsq --json --strict data 'sum(//file/@size)'` from the parent of the reference tree. The command exits 0 and prints one object on stdout.
+
+```json
+{"version":1,"status":"ok","result":{"type":"number","value":5.0},"skipped":[]}
+```
+
+In default skip mode, exit 1 with `status: "partial"` means stdout contains the typed result and a nonempty `skipped` array. Fatal failures emit a single `status: "error"` object on stderr. Check both streams and the exit code. See the [JSON guide](json.md) for examples, failed writes, special numbers and native path encoding, and the [schema](xfsq-v1.schema.json) for validation.
+
 ### Passing paths to other commands
 
 Use `--null` for entry selections. Each absolute path ends with a zero byte, preserving spaces, newlines and backslashes. On Unix this preserves the original bytes, including invalid UTF-8. On other platforms paths must be representable as Unicode and are written in UTF-8. An empty node set succeeds. Scalars and any result containing a document or attribute are rejected before the first path is written.
@@ -102,7 +117,7 @@ xfsq -0 . "//file[@extension='rs']" |
 
 ## Unreadable entries
 
-A directory or attribute below the root that cannot be read does not stop the query. The results are printed without it, each problem gets one line on standard error in path order, and the exit code is 1.
+By default, an unreadable directory or attribute below the root does not stop the query. Text and NUL modes print the remaining results and one line per problem on stderr in path order. JSON carries the same reports in `skipped`. All three modes exit 1.
 
 ```text
 xfsq: skipped: read directory "/srv/data/private": Permission denied (os error 13)
@@ -120,10 +135,10 @@ An unreadable root always fails, as do exceeded limits and XPath evaluation erro
 |---|---|
 | 0 | Success, including zero matches, `false`, zero, an empty string, help or version |
 | 1 | Results without the entries reported as skipped, failed access to the root, evaluation error, or failed output write. With `--strict`, any failed filesystem access or encoding error |
-| 2 | Invalid arguments, invalid or unsupported XPath, or incompatible `--null` result |
+| 2 | Invalid arguments, invalid or unsupported XPath, incompatible `--null` result or conflicting output modes |
 | 3 | Depth or entry limit exceeded |
 
-Each diagnostic is one line on standard error starting with `xfsq:`. Control characters and Unicode line separators are escaped, for example `\u{1b}` for ESC. Syntax offsets count UTF-8 bytes from zero in the original expression. The command finishes evaluation and checks output compatibility before writing results. Only a query with skipped entries exits with a nonzero status after printing results. Any other failed query produces no standard output, even after earlier matches. A failing pipe or output device can already have received bytes. Check the exit status before consuming a saved result.
+In text and NUL modes each diagnostic is one line on standard error starting with `xfsq:`. Control characters and Unicode line separators are escaped, for example `\u{1b}` for ESC. Syntax offsets count UTF-8 bytes from zero in the original expression. The command finishes evaluation and checks output compatibility before writing results. Only a query with skipped entries exits with a nonzero status after printing results. Any other failed query produces no standard output, even after earlier matches. A failing pipe or output device can already have received bytes. Check the exit status before consuming a saved result.
 
 ## Verification
 

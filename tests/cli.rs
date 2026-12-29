@@ -373,3 +373,6 @@ mod partial;
 
 #[path = "cli/diagnostics.rs"]
 mod diagnostics;
+
+#[path = "cli/json.rs"]
+mod json;

@@ -11,6 +11,7 @@ mod error;
 mod evaluation;
 mod plan;
 mod profile;
+pub use profile::{ENTRY_KINDS, function_names};
 mod relations;
 mod scan;
 

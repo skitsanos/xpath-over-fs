@@ -36,6 +36,7 @@
 
 mod native;
 mod query;
+pub mod structured;
 mod tree;
 
 pub use native::{ErrorPolicy, TreeError};
@@ -45,4 +46,5 @@ pub use query::{
 };
 #[cfg(feature = "content")]
 pub use query::{ContentQuery, ContentStats};
+pub use query::{ENTRY_KINDS, function_names};
 pub use tree::{ATTRIBUTE_NAMES, Attribute, NativeTree, Node, NodeKind};

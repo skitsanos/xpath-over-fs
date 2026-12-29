@@ -1,14 +1,27 @@
 [package]
 name = "xpath-over-fs"
-version = "0.3.1"
+version = "0.5.0"
+default-run = "xfsq"
 edition = "2024"
 description = "XPath query compilation and read-only native filesystem navigation"
 
 [features]
 content = ["dep:memchr", "dep:libc"]
+mcp = ["dep:rmcp", "dep:cap", "dep:file-id", "dep:getrandom"]
+
+[[bin]]
+name = "xfsq-mcp"
+path = "src/bin/xfsq-mcp/main.rs"
+required-features = ["mcp"]
 
 [dependencies]
+cap = { version = "0.1.2", features = ["stats"], optional = true }
+file-id = { version = "0.2.3", features = ["serde"], optional = true }
+getrandom = { version = "0.4", optional = true }
+rmcp = { version = "3.17", default-features = false, optional = true }
 memchr = { version = "2", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 xpath-eval = "=0.4.1"
 
 [target.'cfg(unix)'.dependencies]
@@ -17,6 +30,7 @@ libc = { version = "0.2", optional = true }
 [dev-dependencies]
 grep-regex = "0.1.15"
 grep-searcher = "0.1.18"
+jsonschema = { version = "0.67", default-features = false }
 tempfile = "3"
 
 [[bench]]
@@ -31,3 +45,7 @@ required-features = ["content"]
 [[bench]]
 name = "relationships"
 harness = false
+
+[[bin]]
+name = "xfsq"
+path = "src/bin/xfsq/main.rs"

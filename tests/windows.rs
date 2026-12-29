@@ -141,7 +141,22 @@ fn denied_directory_is_skipped_and_reported_unless_strict() -> TestResult {
         command.args(args).arg(root).arg("count(//file)").output()
     };
     let (skipping, strict) = (xfsq(&[]), xfsq(&["--strict"]));
+    let partial_json = xfsq(&["--json"]);
+    let strict_json = xfsq(&["--json", "--strict"]);
     icacls(["/remove:d", "*S-1-1-0"])?;
+
+    let partial = partial_json?;
+    let fatal = strict_json?;
+    assert_eq!(partial.status.code(), Some(1));
+    assert_eq!(fatal.status.code(), Some(1));
+    assert!(partial.stderr.is_empty() && fatal.stdout.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&partial.stdout)?;
+    let failure: serde_json::Value = serde_json::from_slice(&fatal.stderr)?;
+    assert_eq!(report["status"], "partial");
+    assert_eq!(report["result"]["value"], 1.0);
+    assert_eq!(report["skipped"][0]["path"], "denied");
+    assert_eq!(failure["status"], "error");
+    assert_eq!(failure["error"], report["skipped"][0]);
 
     for (skipping, strict) in results {
         let evaluation = skipping?;

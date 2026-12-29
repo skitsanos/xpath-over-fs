@@ -15,13 +15,15 @@ Omitting ROOT selects the current directory.
   --exclude NAME   Leave out entries with this exact name at every depth, with
                    everything below them. Repeat for more names
   --strict         Print no results if anything needed cannot be read
+  --json           Write one versioned JSON object. Incompatible with --null
   -0, --null       Write raw NUL-terminated entry paths only
   -h, --help       Show help
   -V, --version    Show version
 
 Limits are inclusive and unset by default. Place options before ROOT.
 Unreadable entries are reported on stderr and the remaining results are
-printed with exit code 1.
+printed with exit code 1. In JSON mode, partial results include skipped
+diagnostics on stdout. Fatal errors go to stderr.
 By default, print escaped absolute paths, #document, tab-separated
 owner/@name/value fields, or one scalar. Empty node sets print nothing.
 
@@ -47,12 +49,30 @@ pub enum Command {
     },
 }
 
+// Decide how to report even an early usage error. An option value, root or
+// expression literally named "--json" must not change the output format.
+pub fn json_requested(mut args: impl Iterator<Item = OsString>) -> bool {
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--json") => return true,
+            Some("--max-depth" | "--max-entries" | "--exclude") => {
+                args.next();
+            }
+            Some("--") => break,
+            Some(s) if s.starts_with('-') => {}
+            _ => break,
+        }
+    }
+    false
+}
+
 pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     let mut options = QueryOptions {
         on_error: ErrorPolicy::Skip,
         ..QueryOptions::default()
     };
     let mut null = false;
+    let mut json = false;
     let first = loop {
         let arg = args.next().ok_or("missing XPATH")?;
         if arg == "--" {
@@ -66,8 +86,12 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
             "-0" | "--null" => null = true,
+            "--json" => json = true,
             "--strict" => options.on_error = ErrorPolicy::Fail,
             _ => parse_option(option, &mut args, &mut options)?,
+        }
+        if null && json {
+            return Err("--json and --null cannot be combined".into());
         }
     };
     let (root, expression) = match args.next() {

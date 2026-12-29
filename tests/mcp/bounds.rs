@@ -1,0 +1,234 @@
+use super::*;
+
+#[test]
+fn discovery_and_retention_limits() -> TestResult {
+    let fixture = Reference::new()?;
+    let root = &fixture.root;
+    let mut c = Client::new(
+        root,
+        &[
+            "max_depth=3",
+            "max_entries=12",
+            "query_bytes=12",
+            "max_results=7",
+            "cursors=1",
+        ],
+    );
+    assert_eq!(
+        c.query("//file")["result"]["value"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+    assert_eq!(c.query("//*")["error"]["code"], "result_limit");
+    for (field, val, code) in [
+        ("max_entries", 11, "entry_limit"),
+        ("max_entries", 13, "input"),
+        ("max_depth", 2, "depth_limit"),
+        ("max_depth", 4, "input"),
+        ("page_size", 257, "input"),
+    ] {
+        let mut args = json!({"workspace":"data","xpath":"//file"});
+        args[field] = json!(val);
+        assert_eq!(c.call("fs_query", args)["error"]["code"], code);
+    }
+    assert_eq!(c.query("'ééééé'")["result"]["value"], "ééééé");
+    assert_eq!(c.query("'éééééx'")["error"]["code"], "query_limit");
+    let args = json!({"workspace":"data","xpath":"//file","page_size":1});
+    let token = c.call("fs_query", args.clone())["cursor"].clone();
+    assert!(token.is_string());
+    assert_eq!(
+        c.call("fs_query", args.clone())["error"]["code"],
+        "retention_limit"
+    );
+    assert_eq!(
+        c.call("fs_query", json!({"cursor":format!("x{token}")}))["error"]["code"],
+        "cursor"
+    );
+    assert_eq!(
+        c.call("fs_query", json!({"cursor":token}))["complete"],
+        false
+    );
+    let mut tiny = Client::new(root, &["retained_bytes=1"]);
+    assert_eq!(
+        tiny.call("fs_query", args.clone())["error"]["code"],
+        "retention_limit"
+    );
+    let mut short = Client::new(root, &["ttl_ms=1"]);
+    let expiring = short.call("fs_query", args)["cursor"].clone();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(
+        short.call("fs_query", json!({"cursor":expiring}))["error"]["code"],
+        "cursor"
+    );
+    Ok(())
+}
+
+#[test]
+fn bounded_frames_and_oversized_results() -> TestResult {
+    let fixture = Reference::new()?;
+    let mut c = Client::new(&fixture.root, &["response_bytes=16384"]);
+    let listing = c.rpc("tools/list", json!({}));
+    assert!(listing["result"]["tools"].is_array(), "{listing}");
+    let large = format!("'{}'", "a".repeat(8190));
+    assert_eq!(c.query(&large)["error"]["code"], "response_limit");
+    assert_eq!(c.query(&"(".repeat(8192))["error"]["code"], "syntax");
+    assert_eq!(c.query("true()")["result"]["value"], true);
+    Ok(())
+}
+
+#[test]
+fn cancellation_timeout_and_memory_pressure_leave_the_server_usable() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    for n in 0..1024 {
+        fs::write(temp.path().join(format!("{n:04}.txt")), [])?;
+    }
+    let source = "//file[following-sibling::file[@name='no-match']]";
+    let args = json!({"name":"fs_query","arguments":{"workspace":"data","xpath":source}});
+    let mut c = Client::new(temp.path(), &[]);
+    c.send(frame(1, "tools/call", args.clone()));
+    c.send(frame(2, "tools/call", args));
+    c.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}));
+    let busy = c.read();
+    assert_eq!(busy["id"], 2);
+    assert_eq!(busy["result"]["structuredContent"]["error"]["code"], "busy");
+    assert_eq!(c.query("count(//file)")["result"]["value"], 1024.0);
+    let mut timed = Client::new(temp.path(), &["timeout_ms=1"]);
+    assert_eq!(timed.query(source)["error"]["code"], "timeout");
+    assert_eq!(
+        timed.call("fs_validate", json!({"xpath":"/"}))["valid"],
+        true
+    );
+    let mut small = Client::new(temp.path(), &["worker_bytes=1048576"]);
+    assert_eq!(small.query("//file/@*")["error"]["code"], "worker");
+    assert_eq!(small.query("true()")["result"]["value"], true);
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn deny_redirected_components_and_compare_cli_access() -> TestResult {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let temp = tempfile::tempdir()?;
+    let base = real(temp.path());
+    let root = base.join("direct");
+    fs::create_dir_all(root.join("private"))?;
+    let redirect = base.join("link");
+    symlink(&root, &redirect)?;
+    for path in [&redirect, &redirect.join("private")] {
+        let out = launch(path).output()?;
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains(base.to_str().unwrap()));
+        assert!(
+            Command::new(env!("CARGO_BIN_EXE_xfsq"))
+                .arg(path)
+                .arg("/")
+                .output()?
+                .status
+                .success()
+        );
+    }
+    symlink(&base, root.join("back"))?;
+    let mut c = Client::new(&root, &[]);
+    assert_eq!(c.query("count(//symlink)")["result"]["value"], 1.0);
+    let denied = root.join("private");
+    fs::set_permissions(&denied, fs::Permissions::from_mode(0o000))?;
+    let bypass = fs::read_dir(&denied).is_ok();
+    let cli = |opts: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_xfsq"))
+            .args(opts)
+            .arg(&root)
+            .arg("count(//file)")
+            .output()
+    };
+    let skip = cli(&["--json"])?;
+    let strict = cli(&["--json", "--strict"])?;
+    let response = c.query("count(//file)");
+    fs::set_permissions(&denied, fs::Permissions::from_mode(0o700))?;
+    if bypass {
+        eprintln!("Privileged runner bypassed mode 000");
+        return Ok(());
+    }
+    assert_eq!(
+        serde_json::from_slice::<Value>(&skip.stdout)?["status"],
+        "partial"
+    );
+    assert_eq!(
+        response["error"],
+        serde_json::from_slice::<Value>(&strict.stderr)?["error"]
+    );
+    assert_eq!(response["error"]["path"], "private");
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn junction_root_and_ancestor_are_refused() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("direct");
+    let link = temp.path().join("junction");
+    fs::create_dir_all(root.join("child"))?;
+    assert!(
+        Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&root)
+            .output()?
+            .status
+            .success()
+    );
+    for path in [&link, &link.join("child")] {
+        assert_eq!(launch(path).output()?.status.code(), Some(2));
+        assert!(
+            Command::new(env!("CARGO_BIN_EXE_xfsq"))
+                .arg(path)
+                .arg("/")
+                .output()?
+                .status
+                .success()
+        );
+    }
+    let mut c = Client::new(temp.path(), &[]);
+    assert_eq!(c.query("count(//other)")["result"]["value"], 1.0);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_denial_matches_strict_cli() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let denied = root.join("private");
+    fs::create_dir(&denied)?;
+    let mut c = Client::new(root, &[]);
+    let acl = |args: [&str; 2]| Command::new("icacls").arg(&denied).args(args).output();
+    assert!(acl(["/deny", "*S-1-1-0:(RD)"])?.status.success());
+    if fs::read_dir(&denied).is_ok() {
+        assert!(acl(["/remove:d", "*S-1-1-0"])?.status.success());
+        eprintln!("Privileged runner bypassed the denied directory");
+        return Ok(());
+    }
+    let cli = |opts: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_xfsq"))
+            .args(opts)
+            .arg(root)
+            .arg("count(//file)")
+            .output()
+    };
+    let partial = cli(&["--json"])?;
+    let fatal = cli(&["--strict", "--json"])?;
+    let answer = c.query("count(//file)");
+    assert!(acl(["/remove:d", "*S-1-1-0"])?.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&partial.stdout)?["status"],
+        "partial"
+    );
+    assert_eq!(
+        answer["error"],
+        serde_json::from_slice::<Value>(&fatal.stderr)?["error"]
+    );
+    assert_eq!(answer["error"]["path"], "private");
+    Ok(())
+}

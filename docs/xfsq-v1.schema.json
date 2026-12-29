@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "xfsq query response v1",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "status", "result", "skipped"],
+      "properties": {
+        "version": { "const": 1 },
+        "status": { "enum": ["ok", "partial"] },
+        "result": { "$ref": "#/$defs/result" },
+        "skipped": { "type": "array", "items": { "$ref": "#/$defs/skip" } }
+      },
+      "if": { "properties": { "status": { "const": "ok" } } },
+      "then": { "properties": { "skipped": { "maxItems": 0 } } },
+      "else": { "properties": { "skipped": { "minItems": 1 } } }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "status", "error"],
+      "properties": {
+        "version": { "const": 1 },
+        "status": { "const": "error" },
+        "error": { "$ref": "#/$defs/diagnostic" }
+      }
+    }
+  ],
+  "$defs": {
+    "natural": { "type": "integer", "minimum": 0 },
+    "path": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[^/\\u0000]+(/[^/\\u0000]+)*$",
+          "not": { "pattern": "(^|/)\\.\\.(/|$)" }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["encoding", "units"],
+          "properties": {
+            "encoding": { "enum": ["unix-bytes", "windows-utf16"] },
+            "units": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 } }
+          },
+          "if": { "properties": { "encoding": { "const": "unix-bytes" } } },
+          "then": { "properties": { "units": { "items": { "maximum": 255 } } } },
+          "else": { "properties": { "units": { "items": { "maximum": 65535 } } } }
+        }
+      ]
+    },
+    "identity": {
+      "type": "object",
+      "required": ["kind", "depth", "path"],
+      "properties": {
+        "kind": { "enum": ["directory", "file", "symlink", "other"] },
+        "depth": { "$ref": "#/$defs/natural" },
+        "path": { "$ref": "#/$defs/path" }
+      }
+    },
+    "node": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": { "type": { "const": "document" } }
+        },
+        {
+          "$ref": "#/$defs/identity",
+          "unevaluatedProperties": false,
+          "required": ["type"],
+          "properties": { "type": { "const": "entry" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "owner", "name", "value"],
+          "properties": {
+            "type": { "const": "attribute" },
+            "owner": { "$ref": "#/$defs/identity", "unevaluatedProperties": false },
+            "name": { "enum": ["created", "depth", "extension", "modified", "name", "path", "readonly", "size", "stem"] },
+            "value": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "value"],
+      "properties": { "type": true, "value": true },
+      "oneOf": [
+        { "properties": { "type": { "const": "nodes" }, "value": { "type": "array", "items": { "$ref": "#/$defs/node" } } } },
+        { "properties": { "type": { "const": "boolean" }, "value": { "type": "boolean" } } },
+        { "properties": { "type": { "const": "string" }, "value": { "type": "string" } } },
+        {
+          "properties": {
+            "type": { "const": "number" },
+            "value": { "oneOf": [{ "type": "number" }, { "enum": ["-0", "NaN", "Infinity", "-Infinity"] }] }
+          }
+        }
+      ]
+    },
+    "skip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "operation", "path"],
+      "properties": {
+        "code": { "enum": ["io", "encoding"] },
+        "message": { "type": "string" },
+        "operation": { "type": "string" },
+        "path": { "$ref": "#/$defs/path" }
+      }
+    },
+    "diagnostic": {
+      "oneOf": [
+        { "$ref": "#/$defs/skip" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message", "limit", "path"],
+          "properties": {
+            "code": { "enum": ["entry_limit", "depth_limit"] },
+            "message": { "type": "string" },
+            "limit": { "$ref": "#/$defs/natural" },
+            "path": { "$ref": "#/$defs/path" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "enum": ["syntax", "unsupported"] },
+            "message": { "type": "string" },
+            "offset": { "$ref": "#/$defs/natural" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "enum": ["usage", "evaluation"] },
+            "message": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message", "operation"],
+          "properties": {
+            "code": { "const": "output" },
+            "message": { "type": "string" },
+            "operation": { "const": "write stdout" }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,142 @@
+"""Exercise installed xfsq and xfsq-mcp using the independent Python MCP SDK."""
+import asyncio
+import importlib.metadata
+import json
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import mcp
+from mcp.client.stdio import StdioServerParameters
+
+REPO = Path(__file__).resolve().parents[1]
+CLI = shutil.which("xfsq")
+SERVER = shutil.which("xfsq-mcp")
+assert CLI and SERVER, "Install both binaries and put them on PATH"
+
+
+def fixtures(base):
+    for name in ("data/src", "data/tests", "data/vendor/dep", "collection/archive/unfiled",
+                 "collection/reports/2025", "collection/reports/2026", "collection/photos", "-inbox"):
+        (base / name).mkdir(parents=True)
+    for name in ("Cargo.toml", "README.md", "src/lib.rs", "tests/foo.rs",
+                 "vendor/dep/Cargo.toml", "vendor/dep/example.rs"):
+        (base / "data" / name).touch()
+    (base / "data/src/main.rs").write_bytes(b"hello")
+    for path, size in (("reports/2025/annual.pdf", 5), ("reports/2026/annual.pdf", 7),
+                       ("photos/beach.JPG", 3), ("photos/lake.jpg", 0)):
+        (base / "collection" / path).write_bytes(b"x" * size)
+    for name in ("June notes.txt", ".keep"):
+        (base / "-inbox" / name).touch()
+
+
+def recipes(base):
+    book = (REPO / "skills/xfsq/references/cookbook.md").read_text(encoding="utf-8")
+    rows = []
+    for section, cwd in zip(book.split("## Reference project"), [base, base / "data"], strict=True):
+        for line in section.splitlines():
+            if not line.startswith("| ") or "`xfsq " not in line:
+                continue
+            command, expected = line.split(" | ")[1:3]
+            args = shlex.split(command.strip("`"))[1:]
+            run = subprocess.run([CLI, *args], cwd=cwd, capture_output=True, timeout=15)
+            status = 0 if expected.startswith("`") else int(expected)
+            assert run.returncode == status and bool(run.stderr) == bool(status), command
+            rows.append((cwd, args, status))
+    assert len(rows) == 24
+    return rows
+
+
+def reference():
+    doc = (REPO / "docs/reference-tree.md").read_text(encoding="utf-8")
+    section = doc.split("## Expected results")[1].split("## Expected I/O")[0]
+    cases = [expr.replace(r"\|", "|") for line in section.splitlines() if line.startswith("| `")
+             for expr in re.findall(r"`([^`]+)`", line.split(" | ")[0])]
+    assert len(cases) == 41
+    return cases
+
+
+async def call(client, name, args, *, error=False):
+    reply = await client.call_tool(name, args)
+    data = reply.structured_content
+    assert reply.is_error == error and data == json.loads(reply.content[0].text), data
+    if error:
+        assert set(data) == {"version", "error"}
+    return data
+
+
+async def query(client, workspace, xpath):
+    page = await call(client, "fs_query", dict(workspace=workspace, xpath=xpath, page_size=2))
+    result = page["result"]
+    while not page["complete"]:
+        page = await call(client, "fs_query", {"cursor": page["cursor"]})
+        result["value"].extend(page["result"]["value"])
+    assert "cursor" not in page
+    return result
+
+
+async def check_cookbook(client, rows):
+    for cwd, args, status in rows:
+        # Translate the documented recipes to workspace IDs. The two
+        # CLI-only flags have no direct MCP counterpart.
+        source = args[-1]
+        root = args[-2] if len(args) > 1 else "."
+        workspace = {"-inbox": "inbox", ".": "data"}.get(root, root)
+        request = {"workspace": workspace, "xpath": source}
+        for key in ["max-depth", "max-entries"]:
+            if "--" + key in args:
+                request[key.replace("-", "_")] = int(args[args.index("--" + key) + 1])
+        if "--exclude" in args:
+            # Compare the same count via the XPath filter, with its full traversal budget.
+            request.update(xpath="count(//file[not(ancestor::directory[@name='vendor'])])", max_entries=12)
+        if status in (1, 3):
+            failure = await call(client, "fs_query", request, error=True)
+            assert failure["error"]["code"] == {1: "workspace", 3: "entry_limit"}[status]
+            continue
+        reply = await call(client, "fs_query", request)
+        json_args = [arg for arg in args if arg != "--null"]
+        expected = subprocess.check_output([CLI, "--json", *json_args], cwd=cwd)
+        assert reply["complete"] and reply["result"] == json.loads(expected)["result"], args
+
+
+async def verify(base):
+    server = StdioServerParameters(command=SERVER, args=[
+        "--workspace", "data", str(base / "data"),
+        "--workspace", "collection", str(base / "collection"),
+        "--workspace", "inbox", str(base / "-inbox"),
+        "--workspace", "src", str(base / "data/src"),
+    ])
+    cookbook = recipes(base)
+    async with mcp.Client(server, read_timeout_seconds=15) as client:
+        assert str(client.protocol_version) == "2026-07-28"
+        tools = await client.list_tools()
+        assert [t.name for t in tools.tools] == ["fs_describe", "fs_validate", "fs_query"]
+        profile = await call(client, "fs_describe", {})
+        assert set(profile["workspaces"]) == {"data", "collection", "inbox", "src"}
+        await call(client, "fs_validate", {"xpath": "//file["}, error=True)
+        await call(client, "fs_query", {"workspace": "missing", "xpath": "/"}, error=True)
+        await call(client, "fs_query", {"workspace": "data", "xpath": "x"*8193}, error=True)
+        await call(client, "fs_query", {"workspace": "data", "xpath": "//file", "max_entries": 11}, error=True)
+        for expr in reference() + ["-0", "0 div 0", "1 div 0", "/ | //file | //file/@size"]:
+            raw = subprocess.check_output([CLI, "--json", "--strict", "--", base / "data", expr])
+            assert await query(client, "data", expr) == json.loads(raw)["result"], expr
+        await check_cookbook(client, cookbook)
+        pdf = await query(client, "collection", cookbook[0][1][-1])
+        assert [e["path"] for e in pdf["value"]] == ["reports/2025", "reports/2026"]
+        assert (await query(client, "collection", cookbook[1][1][-1]))["value"] == 3
+        assert (await query(client, "inbox", cookbook[6][1][-1]))["value"][0]["path"] == "June notes.txt"
+        assert (await query(client, "src", cookbook[11][1][-1]))["value"] == []
+        assert (await query(client, "data", "sum(//file/@size)"))["value"] == 5
+        print("PASS", client.server_info, "protocol", client.protocol_version,
+              "Python MCP", importlib.metadata.version("mcp"),
+              "24 CLI recipes, 41 reference expressions, mixed nodes, special numbers and error recovery")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp).resolve()
+        fixtures(root)
+        asyncio.run(verify(root))

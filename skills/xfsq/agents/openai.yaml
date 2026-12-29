@@ -1,0 +1,4 @@
+interface:
+  display_name: "xfsq"
+  short_description: "Query local folder trees with filesystem XPath"
+  default_prompt: "Use $xfsq to find which folders in my collection directly contain PDF files."
