@@ -10,8 +10,8 @@ from pathlib import Path
 
 # Keep one target list for Actions, the archive format and the manifest.
 RUNNERS = {
-    "x86_64-unknown-linux-musl": "ubuntu-24.04",
-    "aarch64-unknown-linux-musl": "ubuntu-24.04-arm",
+    "x86_64-unknown-linux-musl": "ubuntu-26.04",
+    "aarch64-unknown-linux-musl": "ubuntu-26.04-arm",
     "x86_64-apple-darwin": "macos-26-intel",
     "aarch64-apple-darwin": "macos-26",
     "x86_64-pc-windows-msvc": "windows-2025",

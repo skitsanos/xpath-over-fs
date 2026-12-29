@@ -6,7 +6,7 @@
 
 1. Set the package version in `Cargo.toml`, refresh `Cargo.lock` with `cargo check` and review the diff. Update version-specific documentation. Commit the changes and push the intended release commit.
 2. To rehearse, select **Run workflow** on the intended branch or run `gh workflow run release.yml --ref main`. Confirm that all five jobs built their packages, `assemble` passed and `publish` was skipped. Download the combined `verified-v<VERSION>` artifact to inspect the archives. Rehearsals use the branch's package version and are retained for seven days. They can differ from an existing public release of that version.
-3. When ready to publish, create a new tag at the reviewed commit. Both annotated and lightweight tags work. For example, from a clean checkout of the intended release commit with Python 3.12 available, run
+3. When ready to publish, create a new tag at the reviewed commit. Both annotated and lightweight tags work. For example, from a clean checkout of the intended release commit with Python 3.15 available, run
 
 ```sh
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
