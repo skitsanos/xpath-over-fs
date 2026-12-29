@@ -4,7 +4,7 @@
 
 use super::plan::{FileTest, Plan};
 use super::{EvaluationError, EvaluationStats, QueryLimits, QueryValue, ResultEntry, ResultNode};
-use crate::native::{self, Access};
+use crate::native::{self, Access, ListingErrors};
 use crate::{NodeKind, TreeError};
 use std::ffi::OsStr;
 use std::fs::DirEntry;
@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 
 struct Scan<'a> {
     plan: Plan<'a>,
-    access: &'a Access,
     pending: Vec<ResultEntry>,
     matches: Vec<ResultNode>,
     sizes: Vec<PathBuf>,
@@ -41,7 +40,6 @@ fn evaluate_with_size(
 ) -> Result<(QueryValue, EvaluationStats), EvaluationError> {
     let mut scan = Scan {
         plan,
-        access,
         pending: vec![ResultEntry {
             path: native::root_path(root)?,
             kind: NodeKind::Directory,
@@ -60,7 +58,7 @@ fn evaluate_with_size(
     let mut visited = 1;
     while let Some(entry) = scan.pending.pop() {
         if entry.kind == NodeKind::Directory {
-            visited += scan.expand(entry, limits, visited)?;
+            visited += scan.expand(entry, limits, visited, access)?;
         } else if matches!(plan, Plan::SumSizes | Plan::CountNonempty(_)) {
             scan.sizes.push(entry.path);
         } else if let Plan::Exists { negate } = plan {
@@ -80,7 +78,7 @@ fn evaluate_with_size(
         return Err(error.into());
     }
     let value = match plan {
-        Plan::SumSizes | Plan::CountNonempty(_) => scan.aggregate(read_size)?,
+        Plan::SumSizes | Plan::CountNonempty(_) => scan.aggregate(access, read_size)?,
         Plan::Exists { negate } => QueryValue::Boolean(negate),
         Plan::Count(_) | Plan::CountChildren => QueryValue::Number(scan.count as f64),
         Plan::First | Plan::FirstPerDirectory => QueryValue::Nodes(scan.matches),
@@ -93,6 +91,7 @@ impl Scan<'_> {
     // Keep document order even for sums above 2^53.
     fn aggregate(
         &mut self,
+        access: &Access,
         mut read_size: impl FnMut(&Path) -> Result<u64, TreeError>,
     ) -> Result<QueryValue, TreeError> {
         let mut sum = 0.0;
@@ -101,7 +100,7 @@ impl Scan<'_> {
             let size = match read_size(path) {
                 Ok(size) => size,
                 Err(error) => {
-                    self.access.absorb(error)?;
+                    access.absorb(error)?;
                     continue;
                 }
             };
@@ -123,15 +122,15 @@ impl Scan<'_> {
         dir: ResultEntry,
         limits: QueryLimits,
         visited: usize,
+        access: &Access,
     ) -> Result<usize, EvaluationError> {
         let start = self.pending.len();
         let counted = self.count;
         let is_root = dir.depth == 0;
-        let access = self.access;
         let allowance = limits.allowance(dir.depth, visited);
         let mut first: Option<ResultEntry> = None;
         self.stats.directory_reads += 1;
-        let visit = |entry: &DirEntry, kind| match kind {
+        let visit = |entry: &DirEntry, kind, errors: &mut ListingErrors<'_>| match kind {
             NodeKind::Directory if self.plan != Plan::CountChildren => {
                 self.pending.push(ResultEntry {
                     path: entry.path(),
@@ -139,7 +138,7 @@ impl Scan<'_> {
                     depth: dir.depth + 1,
                 });
             }
-            NodeKind::File => self.file(entry, dir.depth + 1, &mut first),
+            NodeKind::File => self.file(entry, dir.depth + 1, &mut first, errors),
             _ => {}
         };
         let count = match native::scan(&dir.path, is_root, allowance, access, visit) {
@@ -166,13 +165,19 @@ impl Scan<'_> {
         Ok(count)
     }
 
-    fn file(&mut self, entry: &DirEntry, depth: usize, first: &mut Option<ResultEntry>) {
+    fn file(
+        &mut self,
+        entry: &DirEntry,
+        depth: usize,
+        first: &mut Option<ResultEntry>,
+        errors: &mut ListingErrors<'_>,
+    ) {
         match self.plan {
             Plan::CountChildren => self.count += 1,
-            Plan::Count(test) => self.count += usize::from(self.matches_test(entry, test)),
+            Plan::Count(test) => self.count += usize::from(self.matches_test(entry, test, errors)),
             Plan::SumSizes => self.queue_file(entry, depth),
             Plan::CountNonempty(ext) => {
-                if self.matches_test(entry, FileTest::Extension(ext)) {
+                if self.matches_test(entry, FileTest::Extension(ext), errors) {
                     self.queue_file(entry, depth);
                 }
             }
@@ -200,7 +205,12 @@ impl Scan<'_> {
         });
     }
 
-    fn matches_test(&mut self, entry: &DirEntry, test: FileTest<'_>) -> bool {
+    fn matches_test(
+        &mut self,
+        entry: &DirEntry,
+        test: FileTest<'_>,
+        errors: &mut ListingErrors<'_>,
+    ) -> bool {
         let matches = match test {
             FileTest::All => Some(true),
             FileTest::Name(expected) => equals(&entry.file_name(), expected),
@@ -212,7 +222,7 @@ impl Scan<'_> {
                 // The reference collects all descendants before testing any
                 // predicates. Traversal failures take priority, then the first
                 // encoding error in document order (not read_dir order).
-                if let Err(error) = self.access.absorb(TreeError::encoding(&entry.path()))
+                if let Err(error) = errors.absorb(TreeError::encoding(&entry.path()))
                     && self
                         .invalid
                         .as_ref()

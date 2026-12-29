@@ -53,11 +53,15 @@ impl Access {
         if !self.skips_errors() {
             return Err(error);
         }
+        self.report(error);
+        Ok(())
+    }
+
+    fn report(&self, error: TreeError) {
         if error.io_error().kind() != io::ErrorKind::NotFound {
             let key = (error.path().to_owned(), error.operation());
             self.skipped.borrow_mut().entry(key).or_insert(error);
         }
-        Ok(())
     }
 
     /// An unreadable root leaves nothing to query, so it fails under either policy.
@@ -70,5 +74,35 @@ impl Access {
 
     pub(crate) fn into_skipped(self) -> Vec<TreeError> {
         self.skipped.into_inner().into_values().collect()
+    }
+}
+
+/// Classification and streaming predicates can fail before read_dir finishes.
+/// Dropping an incomplete listing discards its provisional diagnostics too.
+pub(crate) struct ListingErrors<'a> {
+    access: &'a Access,
+    pending: Vec<TreeError>,
+}
+
+impl<'a> ListingErrors<'a> {
+    pub(super) fn new(access: &'a Access) -> Self {
+        Self {
+            access,
+            pending: Vec::new(),
+        }
+    }
+
+    pub(crate) fn absorb(&mut self, error: TreeError) -> Result<(), TreeError> {
+        if !self.access.skips_errors() {
+            return Err(error);
+        }
+        self.pending.push(error);
+        Ok(())
+    }
+
+    pub(super) fn commit(self) {
+        for error in self.pending {
+            self.access.report(error);
+        }
     }
 }

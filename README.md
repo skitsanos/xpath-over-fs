@@ -2,7 +2,7 @@
 
 Query an existing directory tree from Rust using a [subset of XPath 1.0](docs/PRD.md#3-supported-xpath-expressions). By default the library reads directory listings and metadata without opening file contents. There is no import, XML serialization or persistent index.
 
-Version 0.3.0 keeps results when some entries cannot be read, excludes names, follows a link given as the root and installs only `xfsq`. See the [records](docs/PRD.md#review-follow-ups). [Phase 6](docs/phase-6.md) covers 0.2.2. Version 0.1.0 passed [local qualification on Apple Silicon macOS](docs/qualification-0.1.0.md). For local development, use a Cargo path dependency pointing to this checkout.
+Version 0.3.1 fixes [misleading reports from interrupted directory listings](docs/issues/XFS-028.md). Version 0.3.0 added partial results, name exclusions and support for a link supplied as the root, and installs only `xfsq`. See the [records](docs/PRD.md#review-follow-ups). [Phase 6](docs/phase-6.md) covers 0.2.2. Version 0.1.0 passed [local qualification on Apple Silicon macOS](docs/qualification-0.1.0.md). For local development, use a Cargo path dependency pointing to this checkout.
 
 ## Run from the shell
 

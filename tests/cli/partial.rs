@@ -65,8 +65,16 @@ fn unreadable_directories_are_reported_after_the_remaining_results() -> TestResu
     let lines = query(root, "//file[@extension='rs']", &[]);
     let null = query(root, "//file[@extension='rs']", &["-0"]);
     let count = query(root, "count(//file)", &[]);
+    let empty = query(root, "//file[@name='main.rs']", &[]);
+    let zero = query(root, "count(//file[@name='main.rs'])", &[]);
+    let absent = query(root, "boolean(//file[@name='main.rs'])", &[]);
     let strict = query(root, "//file[@extension='rs']", &["--strict"]);
     let excluded = query(root, "count(//file)", &["--exclude=src", "--exclude=dep"]);
+    let clean_zero = query(
+        root,
+        "count(//file[@name='main.rs'])",
+        &["--exclude=src", "--exclude=dep"],
+    );
     set_mode(0o700)?;
     if privileged {
         eprintln!("Privileged runner bypassed mode 000");
@@ -84,6 +92,9 @@ fn unreadable_directories_are_reported_after_the_remaining_results() -> TestResu
         (lines, format!("{found}\n")),
         (null, format!("{found}\0")),
         (count, "3\n".to_owned()),
+        (empty, String::new()),
+        (zero, "0\n".to_owned()),
+        (absent, "false\n".to_owned()),
     ] {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert_eq!(output.stdout, stdout.as_bytes());
@@ -91,5 +102,6 @@ fn unreadable_directories_are_reported_after_the_remaining_results() -> TestResu
     }
     failure(strict, 1, "read directory");
     assert_eq!(success(excluded), b"3\n");
+    assert_eq!(success(clean_zero), b"0\n");
     Ok(())
 }

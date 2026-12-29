@@ -120,7 +120,7 @@ The public library owns the query and result types. Keep evaluator-specific trai
 | Result boundary | Check session failures before returning owned results. Distinguish invalid syntax, unsupported features, evaluation errors, encoding errors, I/O failures and exceeded limits |
 | Query planner | Recognize [specific file counts, positions and existence tests](optimization-xfs-007.md#applicability) and [selected relationship and size queries](phase-6.md#query-plans) in the validated syntax tree. Use the reference evaluator for every other expression |
 
-**Failure handling.** The node trait has no I/O error return. The adapter must record the first failure, stop further filesystem work and discard any provisional evaluator result. Under the skip policy, the session records failures below the root and the evaluator sees an empty directory or an absent attribute. Include the operation and native path on I/O errors, and a query location when available for expression errors.
+**Failure handling.** The node trait has no I/O error return. Under the default library policy, record the first failure, stop further filesystem work and discard any provisional evaluator result. Under the skip policy, record failures below the root and let the evaluator see an empty directory or an absent attribute. Commit each listing's entries, counts and diagnostics together. If iteration fails, discard that listing's provisional work and report the directory failure under the same policy. Preserve earlier directories' diagnostics. Include the operation and native path on I/O errors, and a query location when available for expression errors.
 
 **Resource behavior.** Support caller-supplied maximum depth and visited-entry count. Count the supplied directory once and exclude synthetic and attribute nodes. If a query requires entries beyond a limit, return a limit error. Never reinterpret the boundary as an empty directory. Do not retain open directory iterators in cached nodes.
 
@@ -136,12 +136,12 @@ The public library owns the query and result types. Keep evaluator-specific trai
 | 3 · First release | Pass the contract suite and document [measured traversal behavior](qualification-0.1.0.md#traversal-benchmark) | [XFS-006](issues/XFS-006.md) |
 | 4 · Optimization | Demonstrate [reduced retention with equivalent results and failures](optimization-xfs-007.md) on selected queries | [XFS-007](issues/XFS-007.md) |
 | 5 · Optional extensions | Evaluate [explicit content search](content-xfs-008.md) and a [thin command-line client](cli.md) independently | [XFS-008](issues/XFS-008.md), [XFS-009](issues/XFS-009.md) |
-| 6 · Review follow-ups | [Retest corrections and document remaining platform gaps](phase-6.md) | [XFS-010 through XFS-017, XFS-023 through XFS-027](#review-follow-ups) |
+| 6 · Review follow-ups | [Retest corrections and document remaining platform gaps](phase-6.md) | [XFS-010 through XFS-017, XFS-023 through XFS-028](#review-follow-ups) |
 | 7 · Agent usage and MCP | [Qualify bounded, read-only agent queries](#6-agent-usage-and-mcp) and measure their cost against equivalent filesystem operations | [XFS-018](issues/XFS-018.md), [XFS-019](issues/XFS-019.md), [XFS-020](issues/XFS-020.md), [XFS-021](issues/XFS-021.md), [XFS-022](issues/XFS-022.md) |
 
 ### Review follow-ups
 
-The [implementation review](review.md) records the findings and benchmark evidence. These phase 6 items preserve the earlier completion records. XFS-023 onward come from a second review and ship in 0.3.0.
+The [implementation review](review.md) records the findings and benchmark evidence. These phase 6 items preserve the earlier completion records. XFS-023 through XFS-027 shipped in 0.3.0. XFS-028 corrects the handling of interrupted listings in 0.3.1.
 
 | Area | Issues |
 |---|---|
@@ -149,7 +149,7 @@ The [implementation review](review.md) records the findings and benchmark eviden
 | Relationship queries | [XFS-011 · Repeated manifest searches](issues/XFS-011.md), [XFS-012 · Sibling-axis intermediates](issues/XFS-012.md), [XFS-023 · Sibling ordering](issues/XFS-023.md) |
 | Qualification | [XFS-013 · Intermittent stdout failure](issues/XFS-013.md), [XFS-014 · Native Linux and Windows](issues/XFS-014.md) |
 | Command usability | [XFS-015 · Short command xfsq](issues/XFS-015.md), [XFS-017 · Diagnostics and complexity limits](issues/XFS-017.md), [XFS-026 · Exclude names](issues/XFS-026.md), [XFS-027 · One command](issues/XFS-027.md) |
-| Everyday folders | [XFS-024 · Link supplied as root](issues/XFS-024.md), [XFS-025 · Unreadable entries](issues/XFS-025.md) |
+| Everyday folders | [XFS-024 · Link supplied as root](issues/XFS-024.md), [XFS-025 · Unreadable entries](issues/XFS-025.md), [XFS-028 · Interrupted listings](issues/XFS-028.md) |
 | Resource usage | [XFS-016 · Size aggregation](issues/XFS-016.md) |
 
 ### First release acceptance
@@ -177,7 +177,7 @@ Each record contains a title, status, phase, dependencies, scope, acceptance cri
 
 ### Using xfsq today
 
-Version 0.2.2 supports the following [CLI](cli.md) workflows. The tables abbreviate absolute output paths relative to the example tree.
+Version 0.3.1 supports the following [CLI](cli.md) workflows. The tables abbreviate absolute output paths relative to the example tree.
 
 #### Documents, photos and archives
 
@@ -237,17 +237,51 @@ An agent unfamiliar with the profile can use `fs_describe` once, then validate a
 
 ### Results and errors
 
-- Add opt-in `--json` to `xfsq`, mutually exclusive with `--null`. Keep current text, NUL and exit semantics. Emit one versioned success object on stdout or one structured diagnostic on stderr for a rejected query. The CLI returns the complete result without MCP cursors.
-- Distinguish node lists, booleans, strings and numbers. Preserve empty lists, empty strings, false, zero, signed zero, NaN and infinities unambiguously. Distinguish the document, entries with kind, depth and root-relative path, and attributes with owner, name and string value. Preserve non-Unicode native paths with an explicit lossless encoding. Never fabricate an attribute string after an encoding failure.
-- Return schema-conforming `structuredContent` with a matching text representation for compatible clients. Use JSON-RPC errors for malformed protocol requests or unknown tools. Use `isError` for tool input, XPath, access, resource and execution failures. Provide stable error codes, original offsets when known and only authorized relative path context. Never return partial matches on failure.
+#### Planned CLI JSON
+
+Add opt-in `--json` to `xfsq`, mutually exclusive with `--null`. Keep existing text and NUL modes unchanged. For a query, emit one UTF-8 JSON object followed by LF on the indicated stream. Leave the other stream empty. The CLI never paginates.
+
+| Outcome | Exit | Stream | Required fields in version 1 |
+|---|---|---|---|
+| Evaluated without reports | 0 | stdout | `version: 1`, `status: "ok"`, typed `result`, `skipped: []` |
+| Evaluated with reports | 1 | stdout | `version: 1`, `status: "partial"`, typed `result`, nonempty `skipped` |
+| Failed before output | 1 for access, encoding or evaluation, 2 for usage or XPath, 3 for discovery limits | stderr | `version: 1`, `status: "error"`, one `error` diagnostic. Omit `result` and `skipped` |
+
+Use the CLI default `ErrorPolicy::Skip`. Derive `partial` solely from a nonempty `Evaluation.skipped`, even for empty nodes, an empty string, zero or false. Preserve the library's order and one report per native path and operation. An excluded name or a silently vanished entry produces no report. An `ok` result describes the requested view without promising an atomic snapshot. A partial result cannot establish absence.
+
+For example, `count(//file)` can yield zero in an empty tree, zero with an unreadable child, or an error on the same child under `--strict`. Each example is a separate invocation.
+
+```json
+{"version":1,"status":"ok","result":{"type":"number","value":0},"skipped":[]}
+```
+
+```json
+{"version":1,"status":"partial","result":{"type":"number","value":0},"skipped":[{"code":"io","operation":"read directory","path":"private","message":"Permission denied"}]}
+```
+
+```json
+{"version":1,"status":"error","error":{"code":"io","operation":"read directory","path":"private","message":"Permission denied"}}
+```
+
+Use `result.type` of `nodes`, `boolean`, `string` or `number` and preserve the corresponding JSON array, boolean, string or number in `value`. For numbers only, encode negative zero and nonfinite values as `"-0"`, `"NaN"`, `"Infinity"` or `"-Infinity"`. Distinguish document nodes, entries with kind, depth and root-relative path, and attributes with owner, name and string value. Encode paths relative to the root (`.` for root, `/` separators) as Unicode strings where possible. Otherwise use an object with `encoding` of `unix-bytes` or `windows-utf16` and an integer array `units` of native bytes or UTF-16 code units. Use the same representation in diagnostics. Never fabricate an attribute string after an encoding failure.
+
+Each diagnostic carries a stable `code` and human-readable `message`. Skips use `io` or `encoding` with `operation` and `path`. Fatal errors also allow `usage`, `syntax`, `unsupported`, `evaluation`, `depth_limit`, `entry_limit` and `output`. Include operation, relative path, original zero-based UTF-8 byte `offset` and numeric `limit` where applicable. A fatal error supersedes any earlier skips. With `--strict`, any required read or encoding failure is fatal. A failed output write exits 1 and can leave truncated bytes. Discard them and report the write error on stderr when possible.
+
+#### MCP query outcomes
+
+`fs_query` always uses `ErrorPolicy::Fail`. The client cannot opt into skipping. Return schema-conforming `structuredContent` and a matching text representation. Share the typed result and diagnostic formats with the CLI. Reserve `complete` and `cursor` for paging a successful evaluation. `complete=false` means more owned nodes are available. Never return `partial` through MCP.
+
+Use JSON-RPC errors for malformed protocol requests or unknown tools. Use `isError` for tool input, XPath, access, resource and execution failures. Return a sanitized diagnostic with only authorized relative path context. Omit results and cursors on failure.
 
 ### Workspace limits and pagination
 
-Accept no caller-supplied native root or path override. Deny missing or unauthorized workspace IDs. Preserve the existing link and junction rules. Hidden and ignored entries remain visible inside a permitted root. The host must expose only appropriate trees and isolate the process when concurrent replacement is a concern. The current path-based traversal alone cannot guarantee confinement.
+The [library and CLI](issues/XFS-024.md) accept an explicitly supplied symlink or junction to a directory and retain its spelling. **MCP applies a stricter rule at the adapter boundary.** Accept only host-configured workspace IDs. Deny missing, unauthorized or revoked IDs and any client-supplied native root or path override.
+
+At workspace binding and before each fresh evaluation, check the configured absolute path component by component without following redirections. Reject symlinks, junctions and other reparse points in the root or its ancestors, even if they lead to an allowed directory. Do this before any canonicalization could hide the redirection. Reject missing, replaced or unverifiable bindings. Never expose absolute host paths in results or diagnostics. Below the root all interfaces keep links and junctions opaque. Hidden and ignored entries remain visible. The host must expose only appropriate trees and isolate the process when concurrent replacement is a concern. Path checks alone cannot guarantee confinement.
 
 Require finite host limits for query size, depth, discovered entries, execution time, concurrent work, total results, retained bytes, page size and response bytes. Callers may only tighten them. Publish effective limits. Bound intermediate evaluator work separately from discovery and output, using isolation if necessary. Reject over-budget work explicitly and release resources on cancellation or shutdown.
 
-Paginate only a successfully evaluated, bounded, owned node list. Validate that every item can fit before returning the first page. Preserve order and identity across pages without rescanning. Return `complete=false` and an opaque `cursor` while more results remain. Return `complete=true` without a cursor for a final page, empty list or scalar. Bind continuations to the client process, workspace, policy and original query. Expire them, cap retained state and reject stale or foreign cursors. A page limit alone cannot bound evaluation memory.
+Paginate only a successfully evaluated, bounded, owned node list. Validate that every item can fit before returning the first page. Preserve order and identity across pages without rescanning. Return `complete=false` and an opaque `cursor` while more results remain. Return `complete=true` without a cursor for a final page, empty list or scalar. Bind continuations to the client process, workspace, policy and original query. Recheck host authorization in memory on continuation. Invalidate cursors on revocation, rebinding or policy changes. Expire them, cap retained state and reject stale or foreign cursors. A page limit alone cannot bound evaluation memory.
 
 ### Delivery and acceptance
 

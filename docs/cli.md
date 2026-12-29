@@ -108,7 +108,7 @@ A directory or attribute below the root that cannot be read does not stop the qu
 xfsq: skipped: read directory "/srv/data/private": Permission denied (os error 13)
 ```
 
-A skipped directory has no children and a skipped attribute is absent. An entry that is deleted while the query runs is treated the same way without a report. Only entries the query needs are read, so an unreadable directory outside its reach is never mentioned.
+A skipped directory has no children and a skipped attribute is absent. If a listing fails partway through, the query discards its entries and their diagnostics together. It reports the directory failure and keeps reports from earlier directories. If a listed entry disappears, the query treats its missing children or metadata the same way without a report. Only entries the query needs are read, so an unreadable directory outside its reach is never mentioned.
 
 Counts and sums cover what could be read. Queries that test for absence can select a skipped entry. For example, `//directory[not(*)]` selects an unreadable directory. Use `--strict` when a partial answer would mislead. It stops at the first problem, including a deleted entry, and prints no results.
 

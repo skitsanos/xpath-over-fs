@@ -4,8 +4,8 @@
 pub(crate) mod content;
 
 mod access;
-pub(crate) use access::Access;
 pub use access::ErrorPolicy;
+pub(crate) use access::{Access, ListingErrors};
 
 use crate::NodeKind;
 use std::error::Error;
@@ -171,7 +171,7 @@ pub(crate) fn children(
     access: &Access,
 ) -> Result<Option<Entries>, TreeError> {
     let mut listing = Vec::new();
-    let count = scan(path, is_root, allowance, access, |entry, kind| {
+    let count = scan(path, is_root, allowance, access, |entry, kind, _| {
         listing.push((entry.path(), kind))
     })?;
     Ok(count.map(|_| {
@@ -188,7 +188,7 @@ pub(crate) fn scan(
     is_root: bool,
     allowance: usize,
     access: &Access,
-    visit: impl FnMut(&fs::DirEntry, NodeKind),
+    visit: impl FnMut(&fs::DirEntry, NodeKind, &mut ListingErrors<'_>),
 ) -> Result<Option<usize>, TreeError> {
     // Recheck a cached directory in case it became a link before expansion.
     require_directory(path, is_root, "read directory")?;
@@ -201,9 +201,10 @@ fn scan_entries(
     entries: impl Iterator<Item = io::Result<fs::DirEntry>>,
     allowance: usize,
     access: &Access,
-    mut visit: impl FnMut(&fs::DirEntry, NodeKind),
+    mut visit: impl FnMut(&fs::DirEntry, NodeKind, &mut ListingErrors<'_>),
 ) -> Result<Option<usize>, TreeError> {
     let mut count = 0;
+    let mut errors = ListingErrors::new(access);
     for entry in entries {
         let entry = entry.map_err(|e| TreeError::new("read directory entry", path, e))?;
         if access.excludes(&entry) {
@@ -213,14 +214,15 @@ fn scan_entries(
             return Ok(None);
         }
         match classify(&entry) {
-            Ok(kind) => visit(&entry, kind),
+            Ok(kind) => visit(&entry, kind, &mut errors),
             Err(error) => {
-                access.absorb(error)?;
+                errors.absorb(error)?;
                 continue;
             }
         }
         count += 1;
     }
+    errors.commit();
     Ok(Some(count))
 }
 
@@ -256,12 +258,80 @@ mod tests {
             entries,
             usize::MAX,
             &Access::default(),
-            |_, _| {},
+            |_, _, _| {},
         )
         .unwrap_err();
         assert_eq!(error.path(), root.path());
         assert_eq!(error.operation(), "read directory entry");
         assert_eq!(error.io_error().kind(), io::ErrorKind::PermissionDenied);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_listing_discards_entry_reports_but_keeps_other_directories() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().join("broken");
+        fs::create_dir(&dir)?;
+        fs::write(dir.join("first"), [])?;
+        let access = Access::new(ErrorPolicy::Skip, &[]);
+        let earlier = temp.path().join("already-seen");
+        access.absorb(TreeError::encoding(&earlier)).unwrap();
+
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        let entries = fs::read_dir(&dir)?.chain(std::iter::once(Err(denied)));
+        let mut visited = 0;
+        let result = scan_entries(&dir, entries, usize::MAX, &access, |entry, _, errors| {
+            visited += 1;
+            // Simulate an undecodable filename even on Unicode-only volumes.
+            errors.absorb(TreeError::encoding(&entry.path())).unwrap();
+        });
+        assert_eq!(visited, 1);
+        access.absorb_listing(result.unwrap_err(), false).unwrap();
+        let reports = access.into_skipped();
+        assert_eq!(reports.len(), 2, "{reports:?}");
+        assert_eq!(reports[0].path(), earlier);
+        assert_eq!(reports[1].path(), dir);
+        assert_eq!(reports[1].operation(), "read directory entry");
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_complete_listing_commits_deduplicated_reports() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path();
+        for name in ["z", "a"] {
+            fs::write(dir.join(name), [])?;
+        }
+        for allowance in [1, 2] {
+            let access = Access::new(ErrorPolicy::Skip, &[]);
+            let mut visits = 0;
+            let count = scan(dir, false, allowance, &access, |entry, _, errors| {
+                visits += 1;
+                let path = entry.path();
+                errors.absorb(TreeError::encoding(&path)).unwrap();
+                errors.absorb(TreeError::encoding(&path)).unwrap();
+                errors
+                    .absorb(TreeError::new(
+                        "classify entry",
+                        &path,
+                        io::ErrorKind::NotFound.into(),
+                    ))
+                    .unwrap();
+            })
+            .unwrap();
+            assert_eq!(visits, allowance);
+            let reports = access.into_skipped();
+            if allowance == 1 {
+                assert_eq!(count, None);
+                assert!(reports.is_empty());
+            } else {
+                assert_eq!(count, Some(2));
+                assert_eq!(reports.len(), 2);
+                assert_eq!(reports[0].path(), dir.join("a"));
+                assert_eq!(reports[1].path(), dir.join("z"));
+                assert!(reports.iter().all(TreeError::is_encoding_error));
+            }
+        }
         Ok(())
     }
 }
