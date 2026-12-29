@@ -22,7 +22,7 @@ jobs:
           - ${{ inputs.macos_runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-latest' }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustc -vV
       - if: runner.os != 'Windows'
         run: |
