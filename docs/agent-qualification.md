@@ -63,3 +63,23 @@ Median warm peaks in bytes show different parts of each workflow. Listing uses P
 | Deep | 9,622 | 2,326,528 | 13,920 |
 
 The wide sibling query cut the response to 289 bytes in a warm session but still used more worker memory than the deep count. Cold MCP was slowest in all six scenarios. Its setup even cost more calls than listing for the nearest-project question. Reusing the server was useful for repeated aggregates. The CLI returned the smallest payload for every question.
+
+## Native verification
+
+[Workflow 52590785854](https://github.com/skitsanos/xpath-over-fs/actions/runs/52590785854) tested [1965c77](https://github.com/skitsanos/xpath-over-fs/commit/1965c77108ab0032e86e1ad2c61d162ab0d9731d) on x86-64. Counts include doctests and apply separately to debug and release.
+
+| Runner | Rust | Python | Default | All features |
+|---|---|---|---:|---:|
+| [Linux](https://github.com/skitsanos/xpath-over-fs/actions/runs/52590785854/job/162731439833) | 1.100.1 | 3.12.16 | 142 | 163 |
+| [Windows Server 2025](https://github.com/skitsanos/xpath-over-fs/actions/runs/52590785854/job/162731440702) | 1.100.1 | 3.12.10 | 108 | 127 |
+| [macOS 26.7.3](https://github.com/skitsanos/xpath-over-fs/actions/runs/52590785854/job/162731440521) | 1.100.1 | 3.12.10 | 135 | 156 |
+
+Each native job ran formatting, default and all-feature Clippy with warnings denied, four locked test suites with zero ignored, installation, the Python MCP client and a one-sample benchmark with 42 verified rows. The [workflow](../.github/workflows/native.yml) reproduces these checks. On local Apple Silicon, debug and release each passed 135 default and 156 all-feature tests with zero ignored. Rustdoc with warnings denied and Windows GNU cross-target Clippy passed locally.
+
+Linux exercised invalid filename bytes. Unix mode 000 and Windows ACL denial exercised partial CLI results and matching strict CLI and MCP errors. Windows also covered junctions, symlinks and unpaired UTF-16 conversion. No privilege bypass was reported. Unknown Windows reparse tags and concurrent hostile directory swaps were not simulated. The [resource tests](../tests/mcp/bounds.rs) exercised cancellation, a one-millisecond deadline, heap pressure, oversized inputs and output, expiry and recovery.
+
+Earlier runs exposed two Windows test assumptions. Documentation examples now run with both CRLF and LF. The junction test checks the actual leaf identity and verifies the target child occurs only once, regardless of whether Rust reports a symlink or another opaque entry. An intermittent local closed-pipe assertion led to [separate subprocess tests](issues/XFS-013.md). Superseded runs were cancelled.
+
+## Release decision
+
+Keep the CLI and library independent of MCP. Offer the 0.5.0 server as an opt-in feature for one trusted local client supporting MCP 2026-07-28. Require host isolation when other processes may replace paths. The worker heap ceiling does not bound total process RSS. No network service, legacy handshake or content search is exposed. These results qualify a source installation. They do not establish compatibility with every host.
