@@ -42,7 +42,7 @@ jobs:
       - run: cargo test --locked --release -- --nocapture
       - run: cargo test --locked --all-features -- --nocapture
       - run: cargo test --locked --release --all-features -- --nocapture
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
       - run: cargo install --locked --features mcp --path .
