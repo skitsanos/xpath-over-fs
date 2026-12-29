@@ -90,4 +90,4 @@ Every diagnostic has a stable `code` and a human-readable `message`. Branch on t
 | `syntax`, `unsupported` | 2 | Optional `offset` in UTF-8 bytes from zero in the original expression. Omitted when ambiguous or unavailable. |
 | `depth_limit`, `entry_limit` | 3 | Integer `limit` and the affected directory's `path` |
 
-**Compatibility.** Version 1 is independent of the package version. It has a closed set of fields, types and codes. Changing that contract requires a new integer version. Object key order, whitespace, equivalent JSON number formatting and diagnostic wording can vary. The CLI emits the full evaluated value without cursors. The [future MCP adapter](PRD.md#mcp-query-outcomes) has its own strict evaluation and paging rules.
+**Compatibility.** Version 1 is independent of the package version. It has a closed set of fields, types and codes. Changing that contract requires a new integer version. Object key order, whitespace, equivalent JSON number formatting and diagnostic wording can vary. The CLI emits the full evaluated value without cursors. The [optional MCP adapter](mcp.md) has its own strict evaluation and paging rules.

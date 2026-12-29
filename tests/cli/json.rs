@@ -348,12 +348,16 @@ fn documented_responses_validate_against_the_published_schema() {
         include_str!("../../docs/cli.md"),
         include_str!("../../docs/PRD.md"),
     ] {
-        let examples = doc.split("```json\n").skip(1);
-        assert!(examples.clone().next().is_some());
-        for block in examples {
-            let (example, _) = block.split_once("\n```").unwrap();
-            let response = serde_json::from_str(example).unwrap();
-            SCHEMA.validate(&response).unwrap();
+        let lf = doc.replace("\r\n", "\n");
+        for source in [&lf, &lf.replace('\n', "\r\n")] {
+            let normalized = source.replace("\r\n", "\n");
+            let examples = normalized.split("```json\n").skip(1);
+            assert!(examples.clone().next().is_some());
+            for block in examples {
+                let (example, _) = block.split_once("\n```").unwrap();
+                let response = serde_json::from_str(example).unwrap();
+                SCHEMA.validate(&response).unwrap();
+            }
         }
     }
 }

@@ -72,8 +72,14 @@ For example, an unreadable folder can match `//directory[not(*)]` because the de
 
 ## Use the skill
 
-[Install the CLI](cli.md#quick-start) from a trusted checkout. The examples target `xfsq` 0.4.0. To reuse the skill in Codex, copy the entire `skills/xfsq` folder into your skills directory as `$CODEX_HOME/skills/xfsq` (default `~/.codex/skills/xfsq`). Keep `references/` alongside `SKILL.md`. The skill expects `xfsq` on PATH. Try “Use $xfsq to find the folders in my collection that directly contain a file ending in .pdf.”
+[Install the CLI](cli.md#quick-start) from a trusted checkout. The examples target `xfsq` 0.5.0. To reuse the skill in Codex, copy the entire `skills/xfsq` folder into your skills directory as `$CODEX_HOME/skills/xfsq` (default `~/.codex/skills/xfsq`). Keep `references/` alongside `SKILL.md`. The skill expects `xfsq` on PATH. Try “Use $xfsq to find the folders in my collection that directly contain a file ending in .pdf.”
 
-The [MCP adapter](PRD.md#proposed-architecture) remains planned. The skill calls the shipped CLI directly.
+## Choosing a tool
+
+The skill calls the CLI directly. For a one-off aggregate, `xfsq --strict --json` returns the typed answer in one invocation. For a small folder where the user needs the names anyway, list it directly.
+
+With an [MCP host](mcp.md), use `fs_describe` to find approved workspace IDs and limits. Validate unfamiliar expressions with `fs_validate`. For a known question, call `fs_query` directly. Pass only the cursor for each additional page. Report a complete answer only after `complete=true`. On error, discard earlier pages. A denied workspace requires the host's help.
+
+In the [measured examples](agent-qualification.md), a warm MCP count over a deep tree needed one call and 289 returned bytes. Listing all 128 directories returned 87,406 bytes. For two PDF folders, a one-node page size meant two calls and 948 bytes against 230 bytes for seven listings. Use larger pages when the host permits. The four setup calls in the cold runs added 13,389 bytes. Avoid repeating discovery and validation for each known query.
 
 Run `cargo test --locked --test agent_recipes` to exercise the cookbook commands on disposable folders and the reference fixture.

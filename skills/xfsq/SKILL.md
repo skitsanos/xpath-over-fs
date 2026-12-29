@@ -5,7 +5,7 @@ description: Use the xfsq CLI to answer read-only questions about local folder t
 
 # Query folders with xfsq
 
-Use a trusted `xfsq` executable on PATH. The recipes target 0.4.0. If unavailable, report the missing prerequisite. The skill contains instructions and examples only.
+Use a trusted `xfsq` executable on PATH. The recipes target 0.4.0 or later. If unavailable, report the missing prerequisite. The skill contains instructions and examples only.
 
 ## Choose a query
 

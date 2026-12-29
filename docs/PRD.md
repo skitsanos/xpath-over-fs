@@ -22,7 +22,7 @@ The nearest-project query returns a deduplicated set of directories. It does not
 
 **First release boundary.** Deliver an embeddable Rust library with a documented XPath subset, deterministic results and explicit failures. Content search, optimized execution and a CLI have separate follow-up issues. Writes, link following, remote backends, XML storage, live queries and an MCP server are outside this release.
 
-[Phase 7](#6-agent-usage-and-mcp) delivers structured output for agents and proposes a local Model Context Protocol (MCP) server. The CLI supports read-only metadata queries.
+[Phase 7](#6-agent-usage-and-mcp) delivers structured output for agents and an [optional local Model Context Protocol (MCP) server](mcp.md). The CLI supports read-only metadata queries.
 
 ## 2. Observable filesystem model
 
@@ -177,7 +177,7 @@ Each record contains a title, status, phase, dependencies, scope, acceptance cri
 
 ### Using xfsq today
 
-Version 0.4.0 supports the following [CLI](cli.md) workflows. The [agent guide](agent-guide.md), [tested cookbook](../skills/xfsq/references/cookbook.md) and [reusable skill](../skills/xfsq/SKILL.md) cover the shipped command. The tables abbreviate absolute output paths relative to the example tree.
+Version 0.5.0 supports the following [CLI](cli.md) workflows. The [agent guide](agent-guide.md), [tested cookbook](../skills/xfsq/references/cookbook.md) and [reusable skill](../skills/xfsq/SKILL.md) cover the shipped command. The tables abbreviate absolute output paths relative to the example tree.
 
 #### Documents, photos and archives
 
@@ -209,9 +209,9 @@ Run from the [reference tree](reference-tree.md) root.
 2. Ask for `boolean()`, `count()` or `sum()` when the answer is a scalar. For entry paths, split `--null` output on NUL. Keep the original bytes. Use a separate authorized reader only if the task requires contents. A manifest and a `tests` folder establish layout alone.
 3. Check status before consuming output. Exit 0 includes empty sets, zero and false. Treat exit 1 as incomplete, even with output, and report the skipped entries or the failure. Correct invalid requests (2), and narrow the search or report exceeded limits (3). Never infer absence from an incomplete scan. Pass `--strict` to receive no output instead. Lowering the last example's entry budget to two must fail.
 
-### Proposed architecture
+### MCP architecture
 
-The MCP server is planned. Keep `xfsq` usable without MCP dependencies. Provide a separate opt-in Rust executable, provisionally `xfsq-mcp`, launched by the agent host for one trusted local client. No network listener, persistent index, writes, content predicates or generic shell tool.
+In 0.5.0 the agent host launches [xfsq-mcp](mcp.md) for one trusted local client. The optional `mcp` feature isolates its dependencies from the default CLI and library. A supervisor owns policy and cursors. A separate worker runs each fresh query with a deadline and heap limit. No network listener, persistent index, writes, content predicates or generic shell tool.
 
 | Component | Responsibility |
 |---|---|
@@ -221,9 +221,9 @@ The MCP server is planned. Keep `xfsq` usable without MCP dependencies. Provide 
 | Rust library | Reuse the existing profile, `CompiledQuery`, `QueryLimits` and owned `QueryValue` results. Each new query gets fresh filesystem state. Keep parsing, ordering, optimization and metadata access here. |
 | Shared result conversion | Map typed values and errors directly to a versioned representation for CLI JSON and MCP. The server never launches the CLI or parses its display output. |
 
-Target the [MCP 2026-07-28 versioning rules](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning), including `server/discover` and per-request version metadata. Verify SDK and host support before selecting dependencies. Record any legacy compatibility requirements explicitly. Use [stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) with one JSON-RPC message per line, protocol traffic only on stdout and sanitized diagnostics on stderr.
+The adapter implements the [MCP 2026-07-28 versioning rules](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning), including `server/discover` and per-request version metadata. The adapter uses `rmcp` 3.17.1 models and supports the Python MCP 2.4.1 client. Legacy initialization is unsupported. It uses [stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) with one JSON-RPC message per line, protocol traffic only on stdout and sanitized diagnostics on stderr.
 
-### Proposed tools
+### MCP tools
 
 Publish [MCP tool definitions](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) with input and output schemas, descriptions and read-only hints. Reject unknown fields. Tool hints do not enforce permissions.
 
@@ -239,7 +239,7 @@ An agent unfamiliar with the profile can use `fs_describe` once, then validate a
 
 #### CLI JSON
 
-The [JSON mode](json.md) in `xfsq` 0.4.0 implements the [version 1 schema](xfsq-v1.schema.json). Select `--json` without `--null`. Existing text and NUL modes retain their formats. Each query emits one UTF-8 JSON object followed by LF on the indicated stream and leaves the other stream empty. The CLI never paginates.
+The [JSON mode](json.md) introduced in `xfsq` 0.4.0 implements the [version 1 schema](xfsq-v1.schema.json). Select `--json` without `--null`. Existing text and NUL modes retain their formats. Each query emits one UTF-8 JSON object followed by LF on the indicated stream and leaves the other stream empty. The CLI never paginates.
 
 | Outcome | Exit | Stream | Required fields in version 1 |
 |---|---|---|---|
@@ -285,6 +285,6 @@ Paginate only a successfully evaluated, bounded, owned node list. Validate that 
 
 ### Delivery and acceptance
 
-The [agent guide and skill](issues/XFS-018.md) work independently of the [JSON contract](issues/XFS-019.md). Build the [stdio adapter](issues/XFS-020.md) on that contract. Keep it experimental until [workspace and resource enforcement](issues/XFS-021.md) passes. Finish with [agent qualification](issues/XFS-022.md) on Linux, macOS and Windows.
+The [agent guide and skill](issues/XFS-018.md) work independently of the [JSON contract](issues/XFS-019.md). The [stdio adapter](issues/XFS-020.md) shares that contract and applies [workspace and resource limits](issues/XFS-021.md). The [Phase 7 report](agent-qualification.md) records the measurements and [native qualification](issues/XFS-022.md).
 
 Require agreement with the library on fixture results, ordering, errors and limits. Compare equivalent directory-listing and metadata workflows with CLI and MCP queries. Report calls, returned bytes, elapsed time and traversal work, including setup and pagination. Report unfavorable results too. Correctness and bounded execution are release conditions.

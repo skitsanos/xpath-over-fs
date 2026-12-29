@@ -2,6 +2,8 @@
 
 Run one [filesystem XPath](PRD.md#3-supported-xpath-expressions) expression against a directory. The command uses the library's metadata-only `CompiledQuery` API, including when built with the experimental `content` feature. It has no content-search switch. Files and links below the root remain leaves.
 
+Agents with shell access can use the [CLI guide for agents](agent-guide.md). Hosts that need to restrict access to configured folders can launch the [optional MCP server](mcp.md).
+
 ## Quick start
 
 From the checkout, run the command directly through Cargo.

@@ -2,7 +2,7 @@
 
 Query an existing directory tree from Rust using a [subset of XPath 1.0](docs/PRD.md#3-supported-xpath-expressions). By default the library reads directory listings and metadata without opening file contents. There is no import, XML serialization or persistent index.
 
-Version 0.4.0 adds [opt-in JSON output](docs/json.md) with a [versioned schema](docs/xfsq-v1.schema.json) for results, skipped entries and errors. See the [implementation ledger](docs/PRD.md#5-implementation-phases-and-issue-ledger) for earlier releases. For local development, use a Cargo path dependency pointing to this checkout.
+Version 0.5.0 adds an [optional local MCP server](docs/mcp.md). It shares the CLI’s [opt-in JSON output](docs/json.md) with a [versioned schema](docs/xfsq-v1.schema.json) for results, skipped entries and errors. See the [implementation ledger](docs/PRD.md#5-implementation-phases-and-issue-ledger) for earlier releases. For local development, use a Cargo path dependency pointing to this checkout.
 
 ## Run from the shell
 
@@ -28,6 +28,8 @@ The command accepts an optional root and a quoted XPath expression. It prints ab
 ## Query folders with an agent
 
 Find folders with annual reports, add up the sizes of photos or locate empty archive folders. The [agent guide](docs/agent-guide.md) walks through one query and shows how to handle partial answers. The [query cookbook](skills/xfsq/references/cookbook.md) includes expected results for everyday folders and software projects. The [reusable xfsq skill](skills/xfsq/SKILL.md) works with the installed command and bundles the cookbook.
+
+For a compatible local MCP host, install both binaries with `cargo install --locked --features mcp --path .`. Configure approved folders with [workspace IDs and limits](docs/mcp.md#workspaces-and-isolation). See the [agent benchmarks](docs/agent-qualification.md) for when a query saves calls or reduces output.
 
 ## Use the Rust library
 
