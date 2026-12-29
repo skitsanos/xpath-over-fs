@@ -178,7 +178,7 @@ Each record contains a title, status, phase, dependencies, scope, acceptance cri
 
 ### Using xfsq today
 
-Version 0.5.0 supports the following [CLI](cli.md) workflows. The [agent guide](agent-guide.md), [tested cookbook](../skills/xfsq/references/cookbook.md) and [reusable skill](../skills/xfsq/SKILL.md) cover the shipped command. The tables abbreviate absolute output paths relative to the example tree.
+Version 0.6.0 supports the following [CLI](cli.md) workflows. The [agent guide](agent-guide.md), [tested cookbook](../skills/xfsq/references/cookbook.md) and [reusable skill](../skills/xfsq/SKILL.md) cover the shipped command. The tables abbreviate absolute output paths relative to the example tree.
 
 #### Documents, photos and archives
 
@@ -212,7 +212,7 @@ Run from the [reference tree](reference-tree.md) root.
 
 ### MCP architecture
 
-In 0.5.0 the agent host launches [xfsq-mcp](mcp.md) for one trusted local client. The optional `mcp` feature isolates its dependencies from the default CLI and library. A supervisor owns policy and cursors. A separate worker runs each fresh query with a deadline and heap limit. No network listener, persistent index, writes, content predicates or generic shell tool.
+Since 0.5.0 the agent host launches [xfsq-mcp](mcp.md) for one trusted local client. The optional `mcp` feature isolates its dependencies from the default CLI and library. A supervisor owns policy and cursors. A separate worker runs each fresh query with a deadline and heap limit. No network listener, persistent index, writes, content predicates or generic shell tool.
 
 | Component | Responsibility |
 |---|---|

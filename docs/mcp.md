@@ -22,7 +22,7 @@ The second command waits for a client on stdin. Run `xfsq-mcp --help` for the op
 
 ## Compatibility
 
-Version 0.5.0 supports [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) only. Tested with Python `mcp==2.4.1` using [the installed binaries](../scripts/agent_check.py). Clients requiring the legacy `initialize` handshake cannot use this server. The 0.5.0 download predates `--exclude`, `--help`, waiting queries and limits above the defaults. Build from this checkout to use them. The [CLI skill](../skills/xfsq/SKILL.md) works independently.
+Version 0.6.0 supports [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) only. Tested with Python `mcp==2.4.1` using [the installed binaries](../scripts/agent_check.py). Clients requiring the legacy `initialize` handshake cannot use this server. Version 0.6.0 introduced `--exclude`, `--help`, waiting queries and limits above the defaults. The [CLI skill](../skills/xfsq/SKILL.md) works independently.
 
 The optional Rust SDK `rmcp` 3.17.1 supplies protocol models, metadata parsing, discovery and structured tool results. The adapter owns [stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) framing to bound reads before parsing and to control the lifetime of each evaluation. Send one UTF-8 JSON-RPC 2.0 message per line. Supply the version, client info and capabilities under `params._meta` on each request. Use unique signed integer or string IDs up to 128 serialized bytes. Stdout carries only protocol messages. Keep draining stdout. Optional `--metrics` writes query counters to stderr.
 

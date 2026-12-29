@@ -2,7 +2,7 @@
 
 Query an existing directory tree from Rust using a [subset of XPath 1.0](docs/PRD.md#3-supported-xpath-expressions). By default the library reads directory listings and metadata without opening file contents. There is no import, XML serialization or persistent index.
 
-Version 0.5.0 adds an [optional local MCP server](docs/mcp.md). It shares the CLI’s [opt-in JSON output](docs/json.md) with a [versioned schema](docs/xfsq-v1.schema.json) for results, skipped entries and errors. See the [implementation ledger](docs/PRD.md#5-implementation-phases-and-issue-ledger) for earlier releases. For local development, use a Cargo path dependency pointing to this checkout.
+Version 0.6.0 extends the [optional local MCP server](docs/mcp.md). It can search larger folders, hide names, answer several questions sent at once and explain startup errors. The server shares the CLI’s [opt-in JSON output](docs/json.md) with a [versioned schema](docs/xfsq-v1.schema.json) for results, skipped entries and errors. See the [implementation ledger](docs/PRD.md#5-implementation-phases-and-issue-ledger) for earlier releases. For local development, use a Cargo path dependency pointing to this checkout.
 
 Download [prebuilt binaries and SHA-256 checksums](https://github.com/skitsanos/xpath-over-fs/releases/latest) for Linux, macOS and Windows. Extract the archive and add its directory to `PATH` to use `xfsq`. See the [release guide](docs/releases.md) for verification, rehearsals and publishing.
 
