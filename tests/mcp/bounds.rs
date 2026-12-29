@@ -191,7 +191,16 @@ fn junction_root_and_ancestor_are_refused() -> TestResult {
         );
     }
     let mut c = Client::new(temp.path(), &[]);
-    assert_eq!(c.query("count(//other)")["result"]["value"], 1.0);
+    // Rust can classify a junction as either kind. In both cases the
+    // directory below its target must appear only through the direct path.
+    let leaves = c.query("//symlink | //other");
+    let nodes = leaves["result"]["value"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["path"], "junction");
+    let children = c.query("//directory[@name='child']");
+    let nodes = children["result"]["value"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["path"], "direct/child");
     Ok(())
 }
 
