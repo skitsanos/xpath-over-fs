@@ -1,0 +1,5 @@
+# Temporary XPath 1.0 evaluation patch
+
+Source: MIT-licensed [xpath-eval 0.4.1](https://crates.io/crates/xpath-eval/0.4.1), CASOON commit `f305c861696bbcd54f2788aa4a356f4ccfa396e8`. See LICENSE. The package dependency supplies parsing, AST, node traits and axes. The four interdependent private evaluation modules are copied without upstream test modules, with imports adjusted to live inside this crate. The private root lookup is reproduced in mod.rs. Preserve upstream file boundaries as an exception to the project line target.
+
+The only intended semantic differences are in functions.rs. Compare the signed fractional part for round and substring, and seed sum with positive zero. The public 1.0 evaluator has no override hook for core functions. Remove this directory and the adapter import when an upstream release passes tests/numbers.rs and the differential suite. This source is included in packaged builds, with no global registry modifications.

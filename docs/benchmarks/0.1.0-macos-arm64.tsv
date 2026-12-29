@@ -1,0 +1,11 @@
+shape	query	dir_reads	metadata_reads	peak_entries	min_ms	median_ms	max_ms
+wide	count(/directory/file)	1	0	4097	2.464	2.511	2.618
+wide	count(//file[@extension='rs'])	1	0	4097	3.061	3.113	3.374
+wide	count(//file[@extension='rs'][@size > 0])	1	1024	4097	4.668	5.153	5.551
+wide	sum(//file/@size)	1	4096	4097	9.088	9.715	12.076
+wide	(//file)[1]	1	0	4097	2.650	2.783	2.978
+deep	count(/directory/file)	1	0	34	0.035	0.038	0.087
+deep	count(//file[@extension='rs'])	128	0	4224	5.731	6.075	6.535
+deep	count(//file[@extension='rs'][@size > 0])	128	1024	4224	8.278	9.101	9.498
+deep	sum(//file/@size)	128	4096	4224	15.521	17.022	20.468
+deep	(//file)[1]	128	0	4224	5.763	6.294	7.101

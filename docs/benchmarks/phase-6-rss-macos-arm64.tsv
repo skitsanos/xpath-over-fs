@@ -1,0 +1,33 @@
+shape	query	mode	median_max_rss_bytes	result
+wide	count(//file[@extension='rs'][@size > 0])	auto	2326528	512
+wide	count(//file[@extension='rs'][@size > 0])	reference	4014080	512
+wide	sum(//file/@size)	auto	2916352	512
+wide	sum(//file/@size)	reference	4472832	512
+deep	count(//file[@extension='rs'][@size > 0])	auto	2801664	512
+deep	count(//file[@extension='rs'][@size > 0])	reference	5767168	512
+deep	sum(//file/@size)	auto	4177920	512
+deep	sum(//file/@size)	reference	6225920	512
+256	count(//file/preceding-sibling::file)	auto	2129920	255
+256	count(//file/preceding-sibling::file)	reference	4325376	255
+256	count(//file/preceding-sibling::file[1])	auto	2129920	255
+256	count(//file/preceding-sibling::file[1])	reference	2539520	255
+256	count(//file/following-sibling::file)	auto	2113536	255
+256	count(//file/following-sibling::file)	reference	4358144	255
+256	count(//file/following-sibling::file[1])	auto	2129920	255
+256	count(//file/following-sibling::file[1])	reference	2539520	255
+512	count(//file/preceding-sibling::file)	auto	2211840	511
+512	count(//file/preceding-sibling::file)	reference	11681792	511
+512	count(//file/preceding-sibling::file[1])	auto	2228224	511
+512	count(//file/preceding-sibling::file[1])	reference	2785280	511
+512	count(//file/following-sibling::file)	auto	2211840	511
+512	count(//file/following-sibling::file)	reference	11698176	511
+512	count(//file/following-sibling::file[1])	auto	2211840	511
+512	count(//file/following-sibling::file[1])	reference	2801664	511
+1024	count(//file/preceding-sibling::file)	auto	2392064	1023
+1024	count(//file/preceding-sibling::file)	reference	35487744	1023
+1024	count(//file/preceding-sibling::file[1])	auto	2375680	1023
+1024	count(//file/preceding-sibling::file[1])	reference	3276800	1023
+1024	count(//file/following-sibling::file)	auto	2375680	1023
+1024	count(//file/following-sibling::file)	reference	35684352	1023
+1024	count(//file/following-sibling::file[1])	auto	2392064	1023
+1024	count(//file/following-sibling::file[1])	reference	3260416	1023

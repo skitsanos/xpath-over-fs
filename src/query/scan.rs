@@ -1,0 +1,286 @@
+//! Streaming traversal for the small set of shapes recognized by plan.rs.
+//! All directory scans use the same validation, budget and classification as
+//! the reference tree. Size aggregates defer reads until discovery succeeds.
+
+use super::plan::{FileTest, Plan};
+use super::{EvaluationError, EvaluationStats, QueryLimits, QueryValue, ResultEntry, ResultNode};
+use crate::{NodeKind, TreeError, native};
+use std::ffi::OsStr;
+use std::fs::DirEntry;
+use std::path::{Path, PathBuf};
+
+struct Scan<'a> {
+    plan: Plan<'a>,
+    pending: Vec<ResultEntry>,
+    matches: Vec<ResultNode>,
+    sizes: Vec<PathBuf>,
+    count: usize,
+    invalid: Option<PathBuf>,
+    stats: EvaluationStats,
+}
+
+pub(super) fn evaluate(
+    plan: Plan<'_>,
+    root: &Path,
+    limits: QueryLimits,
+) -> Result<(QueryValue, EvaluationStats), EvaluationError> {
+    evaluate_with_size(plan, root, limits, |path| {
+        native::attribute_metadata(path).map(|metadata| metadata.len())
+    })
+}
+
+fn evaluate_with_size(
+    plan: Plan<'_>,
+    root: &Path,
+    limits: QueryLimits,
+    read_size: impl FnMut(&Path) -> Result<u64, TreeError>,
+) -> Result<(QueryValue, EvaluationStats), EvaluationError> {
+    let mut scan = Scan {
+        plan,
+        pending: vec![ResultEntry {
+            path: native::root_path(root)?,
+            kind: NodeKind::Directory,
+            depth: 0,
+        }],
+        matches: Vec::new(),
+        sizes: Vec::new(),
+        count: 0,
+        invalid: None,
+        stats: EvaluationStats {
+            directory_reads: 0,
+            metadata_reads: 0,
+            peak_retained_entries: 1,
+        },
+    };
+    let mut visited = 1;
+    while let Some(entry) = scan.pending.pop() {
+        if entry.kind == NodeKind::Directory {
+            visited += scan.expand(entry, limits, visited)?;
+        } else if matches!(plan, Plan::SumSizes | Plan::CountNonempty(_)) {
+            scan.sizes.push(entry.path);
+        } else if let Plan::Exists { negate } = plan {
+            // XPath boolean conversion already stops at the first successful
+            // file in document order, after reading its entire sibling group.
+            return Ok((QueryValue::Boolean(!negate), scan.stats));
+        } else {
+            scan.matches.push(ResultNode::Entry(entry));
+            if plan == Plan::First {
+                // Stop selecting files. Later directories still have to be
+                // checked for errors, even after the result is known.
+                scan.pending.retain(|e| e.kind == NodeKind::Directory);
+            }
+        }
+    }
+    if let Some(path) = scan.invalid {
+        return Err(TreeError::encoding(&path).into());
+    }
+    let value = match plan {
+        Plan::SumSizes | Plan::CountNonempty(_) => scan.aggregate(read_size)?,
+        Plan::Exists { negate } => QueryValue::Boolean(negate),
+        Plan::Count(_) | Plan::CountChildren => QueryValue::Number(scan.count as f64),
+        Plan::First | Plan::FirstPerDirectory => QueryValue::Nodes(scan.matches),
+    };
+    Ok((value, scan.stats))
+}
+
+impl Scan<'_> {
+    // All traversal and extension checks finish before the first metadata read.
+    // Keep document order even for sums above 2^53.
+    fn aggregate(
+        &mut self,
+        mut read_size: impl FnMut(&Path) -> Result<u64, TreeError>,
+    ) -> Result<QueryValue, TreeError> {
+        let mut sum = 0.0;
+        for path in &self.sizes {
+            self.stats.metadata_reads += 1;
+            let size = read_size(path)?;
+            if self.plan == Plan::SumSizes {
+                sum += size as f64;
+            } else {
+                self.count += usize::from(size > 0);
+            }
+        }
+        Ok(QueryValue::Number(if self.plan == Plan::SumSizes {
+            sum
+        } else {
+            self.count as f64
+        }))
+    }
+
+    fn expand(
+        &mut self,
+        dir: ResultEntry,
+        limits: QueryLimits,
+        visited: usize,
+    ) -> Result<usize, EvaluationError> {
+        let start = self.pending.len();
+        let allowance = limits.allowance(dir.depth, visited);
+        let mut first: Option<ResultEntry> = None;
+        self.stats.directory_reads += 1;
+        let count = native::scan(&dir.path, allowance, |entry, kind| match kind {
+            NodeKind::Directory if self.plan != Plan::CountChildren => {
+                self.pending.push(ResultEntry {
+                    path: entry.path(),
+                    kind,
+                    depth: dir.depth + 1,
+                });
+            }
+            NodeKind::File => self.file(entry, dir.depth + 1, &mut first),
+            _ => {}
+        })?;
+        let Some(count) = count else {
+            return Err(limits.exceeded(dir.depth, dir.path));
+        };
+        self.pending.extend(first);
+        // Include the active directory. Final result copies are not tree state.
+        self.stats.peak_retained_entries = self
+            .stats
+            .peak_retained_entries
+            .max(self.pending.len() + self.sizes.len() + 1);
+        // Reverse sibling order on a LIFO stack yields native preorder,
+        // including subtrees that come before a parent's first regular file.
+        self.pending[start..].sort_unstable_by(|a, b| b.path.file_name().cmp(&a.path.file_name()));
+        Ok(count)
+    }
+
+    fn file(&mut self, entry: &DirEntry, depth: usize, first: &mut Option<ResultEntry>) {
+        match self.plan {
+            Plan::CountChildren => self.count += 1,
+            Plan::Count(test) => self.count += usize::from(self.matches_test(entry, test)),
+            Plan::SumSizes => self.queue_file(entry, depth),
+            Plan::CountNonempty(ext) => {
+                if self.matches_test(entry, FileTest::Extension(ext)) {
+                    self.queue_file(entry, depth);
+                }
+            }
+            Plan::First if !self.matches.is_empty() => {}
+            Plan::First | Plan::FirstPerDirectory | Plan::Exists { .. } => {
+                if first
+                    .as_ref()
+                    .is_none_or(|old| Some(entry.file_name().as_os_str()) < old.path.file_name())
+                {
+                    *first = Some(ResultEntry {
+                        path: entry.path(),
+                        kind: NodeKind::File,
+                        depth,
+                    });
+                }
+            }
+        }
+    }
+
+    fn queue_file(&mut self, entry: &DirEntry, depth: usize) {
+        self.pending.push(ResultEntry {
+            path: entry.path(),
+            kind: NodeKind::File,
+            depth,
+        });
+    }
+
+    fn matches_test(&mut self, entry: &DirEntry, test: FileTest<'_>) -> bool {
+        let matches = match test {
+            FileTest::All => Some(true),
+            FileTest::Name(expected) => equals(&entry.file_name(), expected),
+            FileTest::Extension(expected) => extension_matches(&entry.file_name(), expected),
+        };
+        match matches {
+            Some(matched) => matched,
+            None => {
+                // The reference collects all descendants before testing any
+                // predicates. Traversal failures take priority, then the first
+                // encoding error in document order (not read_dir order).
+                let path = entry.path();
+                if self.invalid.as_ref().is_none_or(|old| path < *old) {
+                    self.invalid = Some(path);
+                }
+                false
+            }
+        }
+    }
+}
+
+// None denotes an encoding error. A missing extension is an empty node set,
+// which compares false even against the empty string.
+fn extension_matches(name: &OsStr, expected: &str) -> Option<bool> {
+    Path::new(name)
+        .extension()
+        .map_or(Some(false), |ext| equals(ext, expected))
+}
+
+fn equals(actual: &OsStr, expected: &str) -> Option<bool> {
+    actual.to_str().map(|value| value == expected)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn encode_only_the_requested_name_component() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let name = OsStr::from_bytes(b"\xff.rs");
+    assert_eq!(equals(name, "f.rs"), None);
+    assert_eq!(extension_matches(name, "rs"), Some(true));
+    assert_eq!(extension_matches(OsStr::from_bytes(b"f.\xff"), "rs"), None);
+    assert_eq!(extension_matches(OsStr::new("f."), ""), Some(true));
+    assert_eq!(extension_matches(OsStr::new(".rs"), ""), Some(false));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, io};
+
+    #[test]
+    fn discovery_failure_wins_over_earlier_missing_metadata() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::write(root.join("a.rs"), [])?;
+        fs::create_dir(root.join("later"))?;
+        fs::write(root.join("later/b.rs"), [])?;
+        for plan in [Plan::SumSizes, Plan::CountNonempty("rs")] {
+            let mut attempts = 0;
+            let mut read = |path: &Path| {
+                attempts += 1;
+                Err(TreeError::new(
+                    "read metadata",
+                    path,
+                    io::ErrorKind::NotFound.into(),
+                ))
+            };
+            for limits in [
+                QueryLimits {
+                    max_depth: Some(1),
+                    max_entries: None,
+                },
+                QueryLimits {
+                    max_entries: Some(3),
+                    max_depth: None,
+                },
+            ] {
+                let err = evaluate_with_size(plan, root, limits, &mut read).unwrap_err();
+                assert!(
+                    matches!(err,EvaluationError::DepthLimit{path,..}|EvaluationError::EntryLimit{path,..} if path==root.join("later"))
+                );
+            }
+            let err = evaluate_with_size(plan, root, QueryLimits::default(), read).unwrap_err();
+            assert!(matches!(err,EvaluationError::Io(e) if e.path()==root.join("a.rs")));
+            assert_eq!(attempts, 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn document_order_controls_floating_point_addition() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::create_dir(root.join("middle"))?;
+        for path in ["z", "middle/file", "a"] {
+            fs::write(root.join(path), [])?;
+        }
+        let (value, _) = evaluate_with_size(Plan::SumSizes, root, QueryLimits::default(), |path| {
+            Ok(if path.ends_with("a") { 1 << 53 } else { 1 })
+        })
+        .unwrap();
+        assert_eq!(value, QueryValue::Number((1u64 << 53) as f64));
+        Ok(())
+    }
+}
