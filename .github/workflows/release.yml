@@ -17,7 +17,7 @@ env:
 jobs:
   plan:
     if: github.event_name == 'workflow_dispatch' || (github.event.created && !github.event.deleted)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       matrix: ${{ steps.version.outputs.matrix }}
@@ -68,7 +68,7 @@ jobs:
 
   assemble:
     needs: [plan, build]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,7 +93,7 @@ jobs:
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && !github.event.deleted
     needs: [plan, assemble]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
