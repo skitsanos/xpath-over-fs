@@ -1,5 +1,14 @@
 name: Native filesystem qualification
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS runner (choose Intel if ARM runners are unavailable)
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-26-intel
 permissions:
   contents: read
 jobs:
@@ -7,7 +16,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - ${{ inputs.macos_runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-latest' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -19,6 +31,7 @@ jobs:
           df "${TMPDIR:-/tmp}"
           if [ "$(uname)" = Linux ]; then findmnt -T /tmp; else diskutil info /; fi
       - if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           whoami /all
           Get-Volume -DriveLetter ($env:TEMP.Substring(0,1))
