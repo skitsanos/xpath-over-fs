@@ -7,6 +7,8 @@ mod common;
 mod contract;
 #[path = "mcp/host.rs"]
 mod host;
+#[path = "mcp/requests.rs"]
+mod requests;
 
 use common::Reference;
 use serde_json::{Value, json};

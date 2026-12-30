@@ -39,3 +39,5 @@ Only the publish job has `contents: write`. The [publisher](../scripts/release/p
 - For a transient build failure, rerun the failed jobs on the original tag event. A manual rehearsal cannot publish.
 - If an upload failed, inspect the draft, assets and tag first. An existing draft blocks another attempt. Resolve the incomplete draft before rerunning. Preserve any published release.
 - If the code or version needs correction, use a fresh version and tag. Do not move an existing release tag.
+
+If repeated attempts cannot acquire a native runner, follow the [runner shortage procedure](release-recovery.md). The [offline staging tool](../scripts/release/recover.py) verifies one hosted artifact at a time. It cannot publish a release.

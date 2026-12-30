@@ -2,6 +2,7 @@
 import asyncio
 import importlib.metadata
 import json
+import os
 import re
 import shlex
 import shutil
@@ -10,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 import mcp
+from jsonschema import Draft202012Validator
 from mcp.client.stdio import StdioServerParameters
 
 REPO = Path(__file__).resolve().parents[1]
@@ -124,6 +126,36 @@ async def check_numbers(client, root):
         assert cli == server == {"type": "number", "value": expected}, (expr, cli, server)
 
 
+async def check_paths(client, root):
+    schema = json.loads((REPO / "docs/xfsq-v1.schema.json").read_text(encoding="utf-8"))
+    paths = Draft202012Validator(schema["$defs"]["path"])
+    names = ["..\n", "sub/..\n", "a\nb", "...", ".hidden"]
+    for path in [".", *names]:
+        paths.validate(path)
+    for path in ["..", "../b", "a/..", "a/../b", "/a", "a//b", "a/", "a\0b"]:
+        assert not paths.is_valid(path), path
+    validator = Draft202012Validator(schema)
+    validator.validate({"version": 1, "status": "error", "error": {
+        "code": "depth_limit", "limit": 1, "message": "Depth exceeded", "path": "sub/..\n",
+    }})
+    if os.name == "nt":
+        return
+    (root / "sub").mkdir()
+    for name in names:
+        (root / name).touch()
+    source = "//file | //file/@name"
+    raw = await asyncio.to_thread(subprocess.check_output, [CLI, "--json", root, source], timeout=15)
+    doc = json.loads(raw)
+    validator.validate(doc)
+    assert doc["result"] == await query(client, "inbox", source)
+    nodes = doc["result"]["value"]
+    for index in range(0, len(nodes), 2):
+        entry, attribute = nodes[index:index + 2]
+        assert attribute["owner"]["path"] == entry["path"]
+        assert attribute["value"] == Path(entry["path"]).name
+    assert {os.fsencode(n) for n in names} <= {os.fsencode(e["path"]) for e in nodes[::2]}
+
+
 async def verify(base):
     server = StdioServerParameters(command=SERVER, args=[
         "--workspace", "data", str(base / "data"),
@@ -158,6 +190,7 @@ async def verify(base):
         assert (await query(client, "inbox", cookbook[6][1][-1]))["value"][0]["path"] == "June notes.txt"
         assert (await query(client, "src", cookbook[11][1][-1]))["value"] == []
         assert (await query(client, "data", "sum(//file/@size)"))["value"] == 5
+        await check_paths(client, base / "-inbox")
         print("PASS", client.server_info, "protocol", client.protocol_version,
               "Python MCP", importlib.metadata.version("mcp"),
               "24 CLI recipes, 41 reference expressions, mixed nodes, exact numbers and error recovery")

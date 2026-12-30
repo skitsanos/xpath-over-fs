@@ -13,14 +13,21 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 const COMPLETE_WALKS: &[&str] = &[
     "(//file)[1]",
     "//file[1]",
+    "//file[last()]",
+    "//file[@extension='rs'][last()]",
+    "//file['rs'=@extension][1]",
     "count(//file)",
     "count(//file[@extension='rs'])",
+    "count(//file[@extension='rs' or 'RS'=@extension])",
     "count(//file[@name='Cargo.toml'])",
     "count(//file[@extension='rs'][@size > 0])",
     "sum(//file/@size)",
     "sum(//file[@extension='rs']/@size)",
     "sum(//file['rs'=@extension or @extension='RS']/@size)",
     "//file/preceding-sibling::file",
+    "//file/preceding-sibling::file/@name",
+    "//file[not(following-sibling::file[@name='lib.rs'])]",
+    "count(//file[preceding-sibling::file[@extension='rs']])",
     "//file/preceding-sibling::file[@extension='rs'][1]",
     "count(//file['rs'=@extension]/following-sibling::file[@name='README.md'])",
     "count(//file/following-sibling::file)",
@@ -302,6 +309,11 @@ fn undecodable_names_are_reported_once_per_entry() -> TestResult {
     for (source, expected) in [
         ("count(//file[@extension='rs'])", 4.0),
         ("count(//file['rs'=@extension])", 4.0),
+        ("count(//file[@extension='rs' or 'RS'=@extension])", 4.0),
+        (
+            "count(//file[preceding-sibling::file[@extension='rs']])",
+            1.0,
+        ),
         (
             "count(//file/preceding-sibling::file[@extension='rs'][1])",
             1.0,
@@ -318,5 +330,39 @@ fn undecodable_names_are_reported_once_per_entry() -> TestResult {
         let strict = CompiledQuery::compile(source)?.evaluate(&fixture.root);
         assert!(matches!(strict, Err(EvaluationError::Encoding(e)) if e.path() == bad));
     }
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn sibling_encoding_errors_require_a_reachable_target_or_a_requested_value() -> TestResult {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let bad = root.join(OsStr::from_bytes(b"z.\xff"));
+    for file in [root.join("a.pdf"), root.join("b.pdf"), bad.clone()] {
+        fs::write(file, [])?;
+    }
+    for source in [
+        "//file[preceding-sibling::file[@name='a.pdf']]",
+        "//file/preceding-sibling::file/@name",
+    ] {
+        assert!(evaluate(root, source, &skip()).skipped.is_empty());
+        CompiledQuery::compile(source)?.evaluate(root)?;
+    }
+    for source in [
+        "//file[following-sibling::file[@name='b.pdf']]",
+        "//file/following-sibling::file/@name",
+        "//file[@extension='pdf'][last()]",
+    ] {
+        let skipped = evaluate(root, source, &skip()).skipped;
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].path(), bad);
+        assert!(
+            matches!(CompiledQuery::compile(source)?.evaluate(root),Err(EvaluationError::Encoding(e)) if e.path()==bad)
+        );
+    }
+    let count = CompiledQuery::compile("count(//file/following-sibling::file/@name)")?;
+    assert_eq!(count.evaluate(root)?, QueryValue::Number(2.0));
     Ok(())
 }

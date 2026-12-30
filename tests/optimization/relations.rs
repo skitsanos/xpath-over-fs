@@ -264,3 +264,83 @@ fn literal_first_filters_keep_counts_and_relationships() -> TestResult {
     )?;
     boundaries("count(//file['rs'=@extension][@size>0])", root, 13)
 }
+
+#[test]
+fn sibling_projections_resolve_unique_owners_in_order() -> TestResult {
+    let fixture = Reference::new()?;
+    let root = &fixture.root;
+    fs::write(root.join("plain"), [])?;
+    for direction in ["preceding", "following"] {
+        for suffix in [
+            "@path",
+            "@extension",
+            "@size",
+            "@modified",
+            "@name",
+            "@*",
+            "@name[1]",
+        ] {
+            let path = format!("//file/{direction}-sibling::file/{suffix}");
+            for expr in [path.clone(), format!("count({path})")] {
+                compare(
+                    &CompiledQuery::compile(&expr)?,
+                    root,
+                    QueryLimits::default(),
+                )?;
+            }
+        }
+        let path =
+            format!("//file[@extension='rs']/{direction}-sibling::file[@name='lib.rs'][1]/@name");
+        boundaries(&path, root, 13)?;
+        boundaries(&format!("count({path})"), root, 13)?;
+    }
+    let count = CompiledQuery::compile("count(//file/preceding-sibling::file/@size)")?;
+    assert_eq!(
+        compare(&count, root, QueryLimits::default())?
+            .1
+            .metadata_reads,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn sibling_predicates_preserve_origins_and_axis_truth() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::create_dir(root.join("b"))?;
+    for name in ["a.rs", "b/a.rs", "b/c", "b/d.rs", "c", "d.rs", "e.pdf", "f"] {
+        fs::write(root.join(name), [])?;
+    }
+    for axis in ["preceding", "following"] {
+        for filter in [
+            "",
+            "[@name='no-match']",
+            "['rs'=@extension]",
+            "[@name='c']",
+            "[@name='a.rs']",
+        ] {
+            let path = format!("{axis}-sibling::file{filter}");
+            for test in [
+                path.clone(),
+                format!("not({path})"),
+                format!("boolean({path})"),
+            ] {
+                let query = format!("//file[{test}]");
+                for expr in [query.clone(), format!("count({query})")] {
+                    compare(
+                        &CompiledQuery::compile(&expr)?,
+                        root,
+                        QueryLimits::default(),
+                    )?;
+                }
+            }
+        }
+        boundaries(
+            &format!("//file[not({axis}-sibling::file[@name='c'])]"),
+            root,
+            10,
+        )?;
+    }
+    Ok(())
+}

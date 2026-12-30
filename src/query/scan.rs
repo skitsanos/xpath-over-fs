@@ -85,8 +85,10 @@ fn evaluate_with_size(
             scan.aggregate(access, read_size)?
         }
         Plan::Exists { negate } => QueryValue::Boolean(negate),
-        Plan::Count(_) | Plan::CountChildren => QueryValue::Number(scan.count as f64),
-        Plan::First | Plan::FirstPerDirectory => QueryValue::Nodes(scan.matches),
+        Plan::Count(_) | Plan::CountChildren | Plan::CountExtensions(..) => {
+            QueryValue::Number(scan.count as f64)
+        }
+        Plan::First | Plan::PerDirectory { .. } => QueryValue::Nodes(scan.matches),
     };
     Ok((value, scan.stats))
 }
@@ -135,7 +137,7 @@ impl Scan<'_> {
         let counted = self.count;
         let is_root = dir.depth == 0;
         let allowance = limits.allowance(dir.depth, visited);
-        let mut first: Option<ResultEntry> = None;
+        let mut selected: Option<ResultEntry> = None;
         self.stats.directory_reads += 1;
         let visit = |entry: &DirEntry, kind, errors: &mut ListingErrors<'_>| match kind {
             NodeKind::Directory if self.plan != Plan::CountChildren => {
@@ -145,7 +147,7 @@ impl Scan<'_> {
                     depth: dir.depth + 1,
                 });
             }
-            NodeKind::File => self.file(entry, dir.depth + 1, &mut first, errors),
+            NodeKind::File => self.file(entry, dir.depth + 1, &mut selected, errors),
             _ => {}
         };
         let count = match native::scan(&dir.path, is_root, allowance, access, visit) {
@@ -156,11 +158,11 @@ impl Scan<'_> {
                 // Discard whatever the listing yielded before it failed.
                 self.pending.truncate(start);
                 self.count = counted;
-                first = None;
+                selected = None;
                 0
             }
         };
-        self.pending.extend(first);
+        self.pending.extend(selected);
         // Include the active directory. Final result copies are not tree state.
         self.stats.peak_retained_entries = self
             .stats
@@ -176,12 +178,16 @@ impl Scan<'_> {
         &mut self,
         entry: &DirEntry,
         depth: usize,
-        first: &mut Option<ResultEntry>,
+        selected: &mut Option<ResultEntry>,
         errors: &mut ListingErrors<'_>,
     ) {
         match self.plan {
             Plan::CountChildren => self.count += 1,
             Plan::Count(test) => self.count += usize::from(self.matches_test(entry, test, errors)),
+            Plan::CountExtensions(a, b) => {
+                let hit = extension_matches(&entry.file_name(), a, Some(b));
+                self.count += usize::from(self.checked_match(entry, hit, errors));
+            }
             Plan::SumSizes => self.queue_file(entry, depth),
             Plan::SumFiltered(ext, other) => {
                 let hit = extension_matches(&entry.file_name(), ext, other);
@@ -195,18 +201,12 @@ impl Scan<'_> {
                 }
             }
             Plan::First if !self.matches.is_empty() => {}
-            Plan::First | Plan::FirstPerDirectory | Plan::Exists { .. } => {
-                if first
-                    .as_ref()
-                    .is_none_or(|old| Some(entry.file_name().as_os_str()) < old.path.file_name())
-                {
-                    *first = Some(ResultEntry {
-                        path: entry.path(),
-                        kind: NodeKind::File,
-                        depth,
-                    });
+            Plan::PerDirectory { test, last } => {
+                if self.matches_test(entry, test, errors) {
+                    select_endpoint(entry, depth, selected, last);
                 }
             }
+            Plan::First | Plan::Exists { .. } => select_endpoint(entry, depth, selected, false),
         }
     }
 
@@ -243,18 +243,42 @@ impl Scan<'_> {
             None => {
                 // The reference collects all descendants before testing any
                 // predicates. Traversal failures take priority, then the first
-                // encoding error in document order (not read_dir order).
+                // encoding error in predicate order (not read_dir order).
                 if let Err(error) = errors.absorb(TreeError::encoding(&entry.path()))
                     && self
                         .invalid
                         .as_ref()
-                        .is_none_or(|old| error.path() < old.path())
+                        .is_none_or(|old| self.before(error.path(), old.path()))
                 {
                     self.invalid = Some(error);
                 }
                 false
             }
         }
+    }
+
+    fn before(&self, a: &Path, b: &Path) -> bool {
+        // A positional child step tests all files of a parent together.
+        // A non-positional descendant step tests files in document order.
+        if matches!(self.plan, Plan::PerDirectory { .. }) {
+            (a.parent(), a.file_name()) < (b.parent(), b.file_name())
+        } else {
+            a < b
+        }
+    }
+}
+
+fn select_endpoint(entry: &DirEntry, depth: usize, selected: &mut Option<ResultEntry>, last: bool) {
+    let update = selected.as_ref().is_none_or(|old| {
+        let order = Some(entry.file_name().as_os_str()).cmp(&old.path.file_name());
+        if last { order.is_gt() } else { order.is_lt() }
+    });
+    if update {
+        *selected = Some(ResultEntry {
+            path: entry.path(),
+            kind: NodeKind::File,
+            depth,
+        });
     }
 }
 
@@ -271,124 +295,5 @@ fn equals(actual: &OsStr, expected: &str) -> Option<bool> {
     actual.to_str().map(|value| value == expected)
 }
 
-#[cfg(all(test, unix))]
-#[test]
-fn encode_only_the_requested_name_component() {
-    use std::os::unix::ffi::OsStrExt;
-
-    let name = OsStr::from_bytes(b"\xff.rs");
-    assert_eq!(equals(name, "f.rs"), None);
-    assert_eq!(extension_matches(name, "rs", None), Some(true));
-    assert_eq!(
-        extension_matches(OsStr::from_bytes(b"f.\xff"), "rs", Some("RS")),
-        None
-    );
-    assert_eq!(extension_matches(OsStr::new("f."), "", None), Some(true));
-    assert_eq!(extension_matches(OsStr::new(".rs"), "", None), Some(false));
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::{fs, io};
-
-    #[test]
-    fn discovery_failure_wins_over_earlier_missing_metadata() -> io::Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        fs::write(root.join("a.rs"), [])?;
-        fs::create_dir(root.join("later"))?;
-        fs::write(root.join("later/b.rs"), [])?;
-        for plan in [
-            Plan::SumSizes,
-            Plan::SumFiltered("rs", None),
-            Plan::CountNonempty("rs"),
-        ] {
-            let mut attempts = 0;
-            let mut read = |path: &Path| {
-                attempts += 1;
-                Err(TreeError::new(
-                    "read metadata",
-                    path,
-                    io::ErrorKind::NotFound.into(),
-                ))
-            };
-            for limits in [
-                QueryLimits {
-                    max_depth: Some(1),
-                    max_entries: None,
-                },
-                QueryLimits {
-                    max_entries: Some(3),
-                    max_depth: None,
-                },
-            ] {
-                let err = evaluate_with_size(plan, root, limits, &Access::default(), &mut read)
-                    .unwrap_err();
-                assert!(
-                    matches!(err,EvaluationError::DepthLimit{path,..}|EvaluationError::EntryLimit{path,..} if path==root.join("later"))
-                );
-            }
-            let err =
-                evaluate_with_size(plan, root, QueryLimits::default(), &Access::default(), read)
-                    .unwrap_err();
-            assert!(matches!(err,EvaluationError::Io(e) if e.path()==root.join("a.rs")));
-            assert_eq!(attempts, 1);
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn skipped_sizes_leave_the_other_files_in_the_aggregate() -> io::Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        for name in ["denied.rs", "gone.rs", "kept.rs"] {
-            fs::write(root.join(name), [])?;
-        }
-        for (plan, expected) in [
-            (Plan::SumSizes, 7.0),
-            (Plan::SumFiltered("rs", Some("RS")), 7.0),
-            (Plan::CountNonempty("rs"), 1.0),
-        ] {
-            let access = Access::new(crate::ErrorPolicy::Skip, &[]);
-            let read = |path: &Path| {
-                let kind = match path.file_stem().and_then(OsStr::to_str) {
-                    Some("denied") => io::ErrorKind::PermissionDenied,
-                    Some("gone") => io::ErrorKind::NotFound,
-                    _ => return Ok(7),
-                };
-                Err(TreeError::new("read metadata", path, kind.into()))
-            };
-            let limits = QueryLimits::default();
-            let (value, stats) = evaluate_with_size(plan, root, limits, &access, read).unwrap();
-            assert_eq!(value, QueryValue::Number(expected));
-            assert_eq!(stats.metadata_reads, 3);
-            let skipped = access.into_skipped();
-            assert_eq!(skipped.len(), 1);
-            assert_eq!(skipped[0].path(), root.join("denied.rs"));
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn document_order_controls_floating_point_addition() -> io::Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        fs::create_dir(root.join("middle"))?;
-        for path in ["z.rs", "middle/file.RS", "a.rs"] {
-            fs::write(root.join(path), [])?;
-        }
-        for plan in [Plan::SumSizes, Plan::SumFiltered("rs", Some("RS"))] {
-            let (value, _) = evaluate_with_size(
-                plan,
-                root,
-                QueryLimits::default(),
-                &Access::default(),
-                |path| Ok(if path.ends_with("a.rs") { 1 << 53 } else { 1 }),
-            )
-            .unwrap();
-            assert_eq!(value, QueryValue::Number((1u64 << 53) as f64));
-        }
-        Ok(())
-    }
-}
+mod tests;

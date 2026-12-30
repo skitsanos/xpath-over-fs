@@ -92,12 +92,24 @@ struct Pending {
     workspace: String,
     client: String,
     pages: Pages,
+    string_bytes: usize,
     expires: Instant,
+}
+
+#[cfg(test)]
+thread_local! {
+    static CAPACITY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn page_capacity(page: &String) -> usize {
+    #[cfg(test)]
+    CAPACITY_READS.set(CAPACITY_READS.get() + 1);
+    page.capacity()
 }
 
 impl Pending {
     fn bytes(&self) -> usize {
-        self.pages.iter().map(String::capacity).sum::<usize>()
+        self.string_bytes
             + self.pages.capacity() * size_of::<String>()
             + binding_bytes(self.workspace.capacity(), self.client.capacity())
     }
@@ -120,11 +132,18 @@ impl Store {
         policy: &Policy,
     ) -> Result<Value, Fault> {
         self.expire();
+        if pages.len() > 1
+            && crate::protocol::continuation_bytes(&client) > policy.limits.request_bytes
+        {
+            return Err(fault("request_limit"));
+        }
         let expires = Instant::now() + Duration::from_millis(policy.limits.ttl_ms as u64);
         self.take(
             Pending {
                 workspace,
                 client,
+                // Page strings are immutable. Queue capacity may shrink independently.
+                string_bytes: pages.iter().map(page_capacity).sum(),
                 pages,
                 expires,
             },
@@ -149,6 +168,7 @@ impl Store {
             return Err(fault("workspace"));
         }
         let page = pending.pages.pop_front().ok_or_else(|| fault("worker"))?;
+        pending.string_bytes -= page_capacity(&page);
         let result: Value = serde_json::from_str(&page).map_err(|_| fault("worker"))?;
         let mut response = json!({"version":1,"result":result,"complete":pending.pages.is_empty()});
         if !pending.pages.is_empty() {
@@ -175,6 +195,83 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn check_bytes(store: &Store) -> usize {
+        store
+            .0
+            .values()
+            .map(|p| {
+                let expected = p.pages.iter().map(String::capacity).sum::<usize>()
+                    + p.pages.capacity() * size_of::<String>()
+                    + size_of::<Pending>()
+                    + 32
+                    + p.workspace.capacity()
+                    + p.client.capacity();
+                assert_eq!(p.bytes(), expected);
+                expected
+            })
+            .sum()
+    }
+
+    #[test]
+    fn accounting_is_incremental_across_shrinks_expiry_and_refusals() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = if cfg!(windows) {
+            std::path::absolute(dir.path()).unwrap()
+        } else {
+            dir.path().canonicalize().unwrap()
+        };
+        let args = ["--workspace".into(), "data".into(), path.into_os_string()];
+        let crate::policy::Startup::Serve(mut policy) = Policy::parse(args.into_iter()).unwrap()
+        else {
+            unreachable!()
+        };
+        let mut store = Store::default();
+        let start = |store: &mut Store, policy: &Policy| {
+            let pages = (0..129)
+                .map(|i| {
+                    let mut page = String::with_capacity(64 + i);
+                    page.push_str("{}");
+                    page
+                })
+                .collect();
+            store.first("data".into(), "null".into(), pages, policy)
+        };
+        let parked = start(&mut store, &policy).unwrap();
+        let bytes = check_bytes(&store);
+        policy.limits.retained_bytes = bytes * 2 - 1;
+        assert_eq!(
+            start(&mut store, &policy).unwrap_err()["code"],
+            "retention_limit"
+        );
+        assert_eq!(check_bytes(&store), bytes);
+        policy.limits.retained_bytes += 1;
+        let mut reply = start(&mut store, &policy).unwrap();
+        assert_eq!(check_bytes(&store), 2 * bytes);
+        CAPACITY_READS.set(0);
+        for i in 1..129 {
+            let key = reply["cursor"].as_str().unwrap();
+            assert_eq!(
+                store.resume(key, "foreign", &policy).unwrap_err()["code"],
+                "cursor"
+            );
+            let next = store.resume(key, "null", &policy).unwrap();
+            assert_eq!(
+                store.resume(key, "null", &policy).unwrap_err()["code"],
+                "cursor"
+            );
+            assert_eq!(CAPACITY_READS.get(), i);
+            assert!(check_bytes(&store) >= bytes);
+            reply = next;
+        }
+        assert_eq!(reply["complete"], true);
+        assert_eq!(check_bytes(&store), bytes);
+        let key = parked["cursor"].as_str().unwrap();
+        store.0.get_mut(key).unwrap().expires = Instant::now();
+        store.expire();
+        assert_eq!(check_bytes(&store), 0);
+    }
+
     #[test]
     fn worker_counts_escaped_continuations_and_queue_slots_only() {
         let node = json!({"type":"entry","path":"\t\"\\"});

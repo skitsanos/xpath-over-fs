@@ -67,6 +67,21 @@ fn siblings(n: usize) {
         fs::write(root.join(format!("f{i:04}.pdf")), []).unwrap();
     }
     for axis in ["preceding", "following"] {
+        for (case, path) in [
+            ("projected", format!("//file/{axis}-sibling::file/@name")),
+            ("exists", format!("//file[{axis}-sibling::file]")),
+            (
+                "absent",
+                format!("//file[{axis}-sibling::file[@name='no-match']]"),
+            ),
+        ] {
+            measure(
+                root,
+                &format!("{case}-{axis}"),
+                n,
+                &format!("count({path})"),
+            );
+        }
         for filter in ["", "[1]"] {
             let case = format!("{axis}{filter}");
             let source = format!("count(//file/{axis}-sibling::file{filter})");

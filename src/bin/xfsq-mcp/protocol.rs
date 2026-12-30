@@ -9,6 +9,22 @@ use std::io::{self, BufRead, Write};
 
 const MAX_ID_BYTES: usize = 128;
 
+/// Smallest compact continuation for this binding, including the final LF.
+/// Capabilities can be empty, but the client identity must round-trip.
+pub fn continuation_bytes(client: &str) -> usize {
+    let mut meta = json!({
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities":{}
+    });
+    if client != "null" {
+        meta["io.modelcontextprotocol/clientInfo"] =
+            serde_json::from_str(client).expect("serialized client identity");
+    }
+    let request = json!({"jsonrpc":"2.0","id":0,"method":"tools/call",
+        "params":{"name":"fs_query","_meta":meta,"arguments":{"cursor":"0".repeat(32)}}});
+    request.to_string().len() + 1
+}
+
 pub enum Request<'a> {
     Ignore,
     Cancel(&'a Value),
@@ -174,7 +190,7 @@ pub fn read(reader: &mut impl BufRead, limit: usize) -> io::Result<Option<Result
             "Request too large",
         ))));
     }
-    Ok(Some(serde_json::from_slice(&bytes).map_err(|_| {
+    Ok(Some(crate::numbers::decode(&bytes).map_err(|_| {
         rpc_error(&Value::Null, -32700, "Parse error")
     })))
 }

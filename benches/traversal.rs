@@ -123,8 +123,15 @@ fn cases(shape: &Shape, root: &Path) -> Result<Vec<Case>> {
         peak_retained_entries: 1 + shape.files_per_dir() + next,
     };
     let mut first_files = Vec::new();
+    let mut last_sources = Vec::new();
+    let last = shape.files_per_dir() - 4;
     let mut dir = root.to_owned();
     for depth in 1..=shape.directories {
+        last_sources.push(ResultNode::Entry(xpath_over_fs::ResultEntry {
+            path: dir.join(format!("f{last:04}.rs")),
+            kind: xpath_over_fs::NodeKind::File,
+            depth,
+        }));
         first_files.push(ResultNode::Entry(xpath_over_fs::ResultEntry {
             path: dir.join("f0000.rs"),
             kind: xpath_over_fs::NodeKind::File,
@@ -133,6 +140,24 @@ fn cases(shape: &Shape, root: &Path) -> Result<Vec<Case>> {
         dir.push("z");
     }
     Ok(vec![
+        Case::new(
+            "count(//file[@extension='rs' or @extension='RS'])",
+            QueryValue::Number(1024.0),
+            full,
+            1 + next,
+        )?,
+        Case::new(
+            "//file[@extension='rs'][last()]",
+            QueryValue::Nodes(last_sources),
+            full,
+            2 + next,
+        )?,
+        Case::new(
+            "//file[@extension='rs'][1]",
+            QueryValue::Nodes(first_files.clone()),
+            full,
+            2 + next,
+        )?,
         Case::new(
             "count(/directory/file)",
             QueryValue::Number(shape.files_per_dir() as f64),

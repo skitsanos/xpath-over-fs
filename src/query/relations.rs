@@ -7,13 +7,11 @@ use crate::{NativeTree, Node, NodeKind, TreeError};
 use std::collections::BTreeMap;
 use xpath_eval::{Axis, Expr, NodeTest, PathExpr, PrimaryExpr, Step};
 
+mod siblings;
+
 enum Relation<'a> {
-    Siblings {
-        preceding: bool,
-        adjacent: bool,
-        origins: FileTest<'a>,
-        targets: FileTest<'a>,
-    },
+    Siblings(siblings::Path<'a>),
+    Predicate(siblings::Predicate<'a>),
     Nearest {
         extension: &'a str,
         manifest: &'a str,
@@ -35,7 +33,7 @@ pub(super) fn select(expr: &Expr) -> Option<Selection<'_>> {
     let Expr::Path(PathExpr::Location(path)) = path else {
         return None;
     };
-    let [desc, files, last] = path.steps.as_slice() else {
+    let [desc, files, tail @ ..] = path.steps.as_slice() else {
         return None;
     };
     if !path.is_absolute
@@ -46,21 +44,10 @@ pub(super) fn select(expr: &Expr) -> Option<Selection<'_>> {
     {
         return None;
     }
-    let relation = if matches!(last.axis, Axis::PrecedingSibling | Axis::FollowingSibling)
-        && named(last, last.axis, "file")
-    {
-        let (filters, adjacent) = match last.predicates.split_last() {
-            Some((pos, rest)) if first(std::slice::from_ref(pos)) => (rest, true),
-            _ => (last.predicates.as_slice(), false),
-        };
-        Relation::Siblings {
-            preceding: last.axis == Axis::PrecedingSibling,
-            adjacent,
-            targets: file_test(filters)?,
-            origins: file_test(&files.predicates)?,
-        }
-    } else {
-        nearest(files, last)?
+    let relation = match tail {
+        [] => Relation::Predicate(siblings::Predicate::parse(files)?),
+        [last] if last.axis == Axis::Ancestor => nearest(files, last)?,
+        _ => Relation::Siblings(siblings::Path::parse(files, tail)?),
     };
     Some(Selection { relation, count })
 }
@@ -101,14 +88,8 @@ impl Selection<'_> {
     ) -> Result<QueryValue, EvaluationError> {
         discover(tree, limits)?;
         match self.relation {
-            Relation::Siblings {
-                preceding,
-                adjacent,
-                origins,
-                targets,
-            } => Ok(siblings(
-                tree, preceding, adjacent, origins, targets, self.count,
-            )?),
+            Relation::Siblings(ref path) => Ok(path.evaluate(tree, self.count)?),
+            Relation::Predicate(ref test) => Ok(test.evaluate(tree, self.count)?),
             Relation::Nearest {
                 extension,
                 manifest,
@@ -135,126 +116,6 @@ fn discover(tree: &NativeTree, limits: QueryLimits) -> Result<(), EvaluationErro
         pending.extend(listing?.rev().filter(|n| n.kind() == NodeKind::Directory));
     }
     Ok(())
-}
-
-// Test origins in document order before scanning any sibling groups backwards.
-// In particular, a nested encoding failure can precede one in a root-level file.
-fn matching_files(tree: &NativeTree, test: FileTest<'_>) -> Result<Option<Vec<bool>>, TreeError> {
-    if test == FileTest::All {
-        return Ok(None);
-    }
-    let mut matched = vec![false; tree.entry_count() + 1];
-    for node in tree.root().preorder() {
-        let file = node?;
-        if file.kind() == NodeKind::File {
-            matched[file.index()] = accepts(file, test)?;
-        }
-    }
-    Ok(Some(matched))
-}
-
-fn accepts(file: Node<'_>, test: FileTest<'_>) -> Result<bool, TreeError> {
-    let (name, expected) = match test {
-        FileTest::All => return Ok(true),
-        FileTest::Name(value) => ("name", value),
-        FileTest::Extension(value) => ("extension", value),
-    };
-    Ok(file.attribute(name)?.is_some_and(|a| a.value() == expected))
-}
-
-fn matches(mask: Option<&[bool]>, file: Node<'_>) -> bool {
-    mask.is_none_or(|m| m[file.index()])
-}
-
-// Preserve first failure order: origins in document order, targets in axis
-// order. A visited sibling starts a prefix/suffix already checked in full.
-// Even [1] after a filter needs all reachable attribute checks.
-fn target_matches(
-    tree: &NativeTree,
-    origins: Option<&[bool]>,
-    preceding: bool,
-    test: FileTest<'_>,
-) -> Result<Option<Vec<bool>>, TreeError> {
-    if test == FileTest::All {
-        return Ok(None);
-    }
-    let mut visited = vec![false; tree.entry_count() + 1];
-    let mut matched = vec![false; visited.len()];
-    for node in tree.root().preorder() {
-        let origin = node?;
-        if origin.kind() != NodeKind::File || !matches(origins, origin) {
-            continue;
-        }
-        for sibling in origin.siblings_on_axis(preceding)? {
-            let i = sibling.index();
-            if visited[i] {
-                break;
-            }
-            visited[i] = true;
-            if sibling.kind() == NodeKind::File {
-                matched[i] = accepts(sibling, test)?;
-            }
-        }
-    }
-    Ok(Some(matched))
-}
-
-fn siblings(
-    tree: &NativeTree,
-    preceding: bool,
-    adjacent: bool,
-    origins: FileTest<'_>,
-    targets: FileTest<'_>,
-    count_only: bool,
-) -> Result<QueryValue, TreeError> {
-    let matched = matching_files(tree, origins)?;
-    let eligible = target_matches(tree, matched.as_deref(), preceding, targets)?;
-    let mut count = 0usize;
-    let mut selected = if count_only {
-        Vec::new()
-    } else {
-        vec![false; tree.entry_count() + 1]
-    };
-    for node in tree.root().preorder() {
-        let dir = node?;
-        if dir.kind() != NodeKind::Directory {
-            continue;
-        }
-        // Walk from the origin towards its siblings. A match selects every
-        // qualifying file in that direction, or just the nearest for [1].
-        let files = dir.children()?.filter(|n| n.kind() == NodeKind::File);
-        let mut active = false;
-        let visit = |file: Node<'_>| {
-            if active && matches(eligible.as_deref(), file) {
-                active = !adjacent;
-                count += 1;
-                if !count_only {
-                    selected[file.index()] = true;
-                }
-            }
-            active |= matches(matched.as_deref(), file);
-        };
-        if preceding {
-            files.rev().for_each(visit);
-        } else {
-            files.for_each(visit);
-        }
-    }
-    if count_only {
-        return Ok(QueryValue::Number(count as f64));
-    }
-    let mut nodes = Vec::with_capacity(count);
-    for node in tree.root().preorder() {
-        let node = node?;
-        if selected[node.index()] {
-            nodes.push(ResultNode::Entry(ResultEntry {
-                path: node.path().unwrap(),
-                kind: NodeKind::File,
-                depth: node.depth().unwrap(),
-            }));
-        }
-    }
-    Ok(QueryValue::Nodes(nodes))
 }
 
 fn projects(
@@ -353,6 +214,10 @@ fn name_checks_are_bounded_by_the_number_of_files() {
 fn contextual_relationships_fall_back() {
     for source in [
         "//file/preceding-sibling::file[2]",
+        "//file[following-sibling::file[1]]",
+        "//file[not(preceding-sibling::file[@name=@stem])]",
+        "//file/preceding-sibling::file/@*",
+        "//file/preceding-sibling::file/@name[1]",
         "//file[1]/following-sibling::file",
         "//file['x'!=@name]/preceding-sibling::file",
         "//file[@name=@stem]/following-sibling::file",

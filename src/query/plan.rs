@@ -8,12 +8,13 @@ use xpath_eval::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Plan<'a> {
     First,
-    FirstPerDirectory,
+    PerDirectory { test: FileTest<'a>, last: bool },
     Exists { negate: bool },
     CountChildren,
     SumSizes,
     SumFiltered(&'a str, Option<&'a str>),
     CountNonempty(&'a str),
+    CountExtensions(&'a str, &'a str),
     Count(FileTest<'a>),
 }
 
@@ -26,7 +27,15 @@ pub(super) enum FileTest<'a> {
 
 pub(super) fn select(expr: &Expr) -> Option<Plan<'_>> {
     if let Some(predicates) = recursive_files(expr) {
-        return first(predicates).then_some(Plan::FirstPerDirectory);
+        let (position, filters) = predicates.split_last()?;
+        let last = matches!(primary(position), Some(PrimaryExpr::Function(call)) if call.name.local == "last");
+        if !last && !first(std::slice::from_ref(position)) {
+            return None;
+        }
+        return Some(Plan::PerDirectory {
+            test: file_test(filters)?,
+            last,
+        });
     }
     let Expr::Path(PathExpr::Filter(filter)) = expr else {
         return None;
@@ -158,6 +167,9 @@ fn sum_plan(expr: &Expr) -> Option<Plan<'_>> {
 }
 
 fn count_plan(predicates: &[Expr]) -> Option<Plan<'_>> {
+    if let [Expr::Or(a, b)] = predicates {
+        return Some(Plan::CountExtensions(extension(a)?, extension(b)?));
+    }
     if let Some(test) = file_test(predicates) {
         return Some(Plan::Count(test));
     }

@@ -17,8 +17,8 @@ QUESTIONS = [
     ("collection", "pdf", "//directory[file[@extension='pdf']]", ["reports/2025", "reports/2026"]),
     ("data", "nearest", "//file[@extension='rs']/ancestor::directory[file[@name='Cargo.toml']][1]",
      [".", "vendor/dep"]),
-    ("data", "missing", "//directory[file[@name='Cargo.toml'] and directory[@name='src']"
-     " and not(directory[@name='tests'])]", []),
+    ("data", "missing", ("//directory[file[@name='Cargo.toml'] and directory[@name='src']"
+     " and not(directory[@name='tests'])]"), []),
     ("data", "size", "sum(//file/@size)", 5),
     ("wide", "siblings", "count(//file/following-sibling::file)", 4095),
     ("deep", "sources", "count(//file[@extension='rs'])", 1024),
@@ -108,7 +108,8 @@ class Wire:
         params["_meta"] = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
                            "io.modelcontextprotocol/clientInfo": {"name": "agent-bench", "version": "1"},
                            "io.modelcontextprotocol/clientCapabilities": {}}
-        self.proc.stdin.write(encode(dict(jsonrpc="2.0", method=method, id=self.calls, params=params)) + b"\n")
+        request = {"jsonrpc": "2.0", "method": method, "id": self.calls, "params": params}
+        self.proc.stdin.write(encode(request) + b"\n")
         self.proc.stdin.flush()
         line = self.proc.stdout.readline()
         self.size += len(line)
@@ -123,7 +124,7 @@ class Wire:
         self.rpc("tools/call", name="fs_validate", arguments={"xpath": xpath})
 
     def query(self, xpath):
-        args = dict(workspace="tree", xpath=xpath, page_size=1)
+        args = {"workspace": "tree", "xpath": xpath, "page_size": 1}
         result = None
         pages = 0
         while True:
@@ -151,7 +152,7 @@ def measure(writer, root, question, xpath, expected, sample):
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     for phase in ["cold", "warm"]:
-        def record(method, start, calls, size, dirs, stats, memory, setup=0, failed=0, pages=0):
+        def record(method, start, calls, size, dirs, stats, memory, setup=0, failed=0, pages=0, phase=phase):
             elapsed = (time.perf_counter_ns() - start) // 1000
             writer.writerow([question, sample, phase, method, calls, setup, failed, pages, size,
                              elapsed, dirs, stats, memory])
@@ -194,7 +195,8 @@ if __name__ == "__main__":
     print(platform.platform(), platform.python_version(), subprocess.check_output([CLI, "--version"]).decode().strip(),
           file=sys.stderr)
     output = csv.writer(sys.stdout, lineterminator="\n")
-    output.writerow("question,sample,phase,method,calls,setup,failed,continuations,bytes,us,dir_reads,metadata_reads,peak_bytes".split(","))
+    output.writerow(["question", "sample", "phase", "method", "calls", "setup", "failed",
+                     "continuations", "bytes", "us", "dir_reads", "metadata_reads", "peak_bytes"])
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp).resolve()
         build(base)

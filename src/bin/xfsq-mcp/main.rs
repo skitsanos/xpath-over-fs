@@ -1,5 +1,6 @@
 //! Opt-in local metadata server. One supervisor and at most one query process.
 #![forbid(unsafe_code)]
+mod numbers;
 mod pages;
 mod policy;
 mod protocol;
@@ -29,6 +30,7 @@ fn fault(code: &str) -> Fault {
         "timeout" => "Execution deadline exceeded",
         "worker" => "Query worker failed or exhausted its heap budget",
         "query_limit" => "XPath byte limit exceeded",
+        "request_limit" => "Continuation cannot fit the request byte limit",
         "result_limit" => "Result count limit exceeded",
         "retention_limit" => "Continuation storage limit exceeded",
         "response_limit" => "An item exceeds the response budget",

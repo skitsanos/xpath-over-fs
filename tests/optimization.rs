@@ -1,5 +1,7 @@
 //! Exercise automatic dispatch against the original XPath evaluator.
 mod common;
+#[path = "optimization/endpoints.rs"]
+mod endpoints;
 
 use common::Reference;
 use std::{fs, path::Path};
@@ -17,11 +19,15 @@ const SHAPES: &[&str] = &[
     "count(//file[@extension='rs'][@size > 0])",
     "(//file)[1]",
     "//file[1]",
+    "//file[last()]",
+    "//file[@extension='rs'][last()]",
+    "//file['rs'=@extension][1]",
     "boolean(//file)",
     "not(//file)",
     "count(/directory/file)",
     "count(//file)",
     "count(//file[@extension='rs'])",
+    "count(//file['rs'=@extension or @extension='RS'])",
     "count(//file[@name='Cargo.toml'])",
 ];
 

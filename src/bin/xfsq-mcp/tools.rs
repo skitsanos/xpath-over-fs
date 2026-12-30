@@ -42,7 +42,7 @@ fn tool(
         "properties":{"version":{"const":1},"error":{"oneOf":[{"$ref":"#/$defs/diagnostic"},
             {"type":"object","required":["code","message"],"additionalProperties":false,
             "properties":{"code":{"enum":["input","workspace","cursor","busy","timeout","worker","query_limit",
-                "result_limit","retention_limit","response_limit"]},"message":{"type":"string"}}}]}}
+                "result_limit","retention_limit","request_limit","response_limit"]},"message":{"type":"string"}}}]}}
     }]});
     tool.output_schema = Some(schema.as_object().unwrap().clone().into());
     tool
@@ -162,11 +162,8 @@ pub fn action<'a>(name: &str, args: &'a Value, policy: &Policy) -> Result<Action
             "page_size" => &mut limits.page_size,
             _ => return Err(fault("input")),
         };
-        // JSON Schema integers include 1.0 and 1e0. All supported host
-        // ceilings are exactly representable. Check before converting.
-        let n = value.as_f64().ok_or_else(|| fault("input"))?;
-        let minimum = if field == "page_size" { 1.0 } else { 0.0 };
-        if n.fract() != 0.0 || !(minimum..=*bound as f64).contains(&n) {
+        let n = value.as_u64().ok_or_else(|| fault("input"))?;
+        if n > *bound as u64 || (field == "page_size" && n == 0) {
             return Err(fault("input"));
         }
         *bound = n as usize;

@@ -1,13 +1,13 @@
 [package]
 name = "xpath-over-fs"
-version = "0.6.2"
+version = "0.6.3"
 default-run = "xfsq"
 edition = "2024"
 description = "XPath query compilation and read-only native filesystem navigation"
 
 [features]
 content = ["dep:memchr", "dep:libc"]
-mcp = ["dep:rmcp", "dep:cap", "dep:file-id", "dep:getrandom", "serde_json/float_roundtrip"]
+mcp = ["dep:rmcp", "dep:cap", "dep:file-id", "dep:getrandom", "serde_json/float_roundtrip", "serde_json/raw_value"]
 
 [[bin]]
 name = "xfsq-mcp"

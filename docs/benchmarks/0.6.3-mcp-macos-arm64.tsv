@@ -1,0 +1,101 @@
+files	worker_budget	query	version	answer_or_error	ms	worker_peak_heap	peak_entries	metadata_reads	directory_reads
+512	default	count(//file/preceding-sibling::file)	0.6.2	511.0	2.104	169392	513	0	1
+512	default	count(//file/preceding-sibling::file)	0.6.3	511.0	2.111	169392	513	0	1
+512	default	count(//file/preceding-sibling::file/@name)	0.6.2	511.0	11.343	10649050	513	0	1
+512	default	count(//file/preceding-sibling::file/@name)	0.6.3	511.0	2.27	169410	513	0	1
+512	default	//file/following-sibling::file/@path	0.6.2	256 first page	14.237	10648518	513	0	1
+512	default	//file/following-sibling::file/@path	0.6.3	256 first page	5.049	1189605	513	0	1
+512	default	count(//file[following-sibling::file])	0.6.2	511.0	3.17	235585	513	0	1
+512	default	count(//file[following-sibling::file])	0.6.3	511.0	2.136	169985	513	0	1
+512	default	count(//file[preceding-sibling::file[@name='no-match']])	0.6.2	0.0	27.569	236479	513	0	1
+512	default	count(//file[preceding-sibling::file[@name='no-match']])	0.6.3	0.0	2.137	170879	513	0	1
+512	default	count(//file[@extension='pdf' or @extension='PDF'])	0.6.2	512.0	2.307	196165	513	0	1
+512	default	count(//file[@extension='pdf' or @extension='PDF'])	0.6.3	512.0	2.003	13646	1	0	1
+512	default	count(//file[@extension='jpg' or @extension='JPG'])	0.6.2	0.0	2.169	196189	513	0	1
+512	default	count(//file[@extension='jpg' or @extension='JPG'])	0.6.3	0.0	2.026	13646	1	0	1
+512	default	//file[@extension='pdf'][last()]	0.6.2	1 node	2.117	235925	513	0	1
+512	default	//file[@extension='pdf'][last()]	0.6.3	1 node	1.869	15075	2	0	1
+512	default	//file[@extension='pdf'][1]	0.6.2	1 node	2.032	235916	513	0	1
+512	default	//file[@extension='pdf'][1]	0.6.3	1 node	1.871	15066	2	0	1
+512	default	//file[last()]	0.6.2	1 node	2.05	234900	513	0	1
+512	default	//file[last()]	0.6.3	1 node	1.847	14693	2	0	1
+512	default	//file[@extension='jpg'][last()]	0.6.2	0 nodes	2.083	235949	513	0	1
+512	default	//file[@extension='jpg'][last()]	0.6.3	0 nodes	2.016	13011	1	0	1
+1024	default	count(//file/preceding-sibling::file)	0.6.2	1023.0	2.328	329139	1025	0	1
+1024	default	count(//file/preceding-sibling::file)	0.6.3	1023.0	2.458	329139	1025	0	1
+1024	default	count(//file/preceding-sibling::file/@name)	0.6.2	1023.0	41.698	31784413	1025	0	1
+1024	default	count(//file/preceding-sibling::file/@name)	0.6.3	1023.0	2.397	329157	1025	0	1
+1024	default	//file/following-sibling::file/@path	0.6.2	256 first page	45.419	31783881	1025	0	1
+1024	default	//file/following-sibling::file/@path	0.6.3	256 first page	6.269	1980646	1025	0	1
+1024	default	count(//file[following-sibling::file])	0.6.2	1023.0	6.185	460868	1025	0	1
+1024	default	count(//file[following-sibling::file])	0.6.3	1023.0	2.598	329732	1025	0	1
+1024	default	count(//file[preceding-sibling::file[@name='no-match']])	0.6.2	0.0	100.681	461762	1025	0	1
+1024	default	count(//file[preceding-sibling::file[@name='no-match']])	0.6.3	0.0	2.627	330626	1025	0	1
+1024	default	count(//file[@extension='pdf' or @extension='PDF'])	0.6.2	1024.0	2.727	380488	1025	0	1
+1024	default	count(//file[@extension='pdf' or @extension='PDF'])	0.6.3	1024.0	2.383	13647	1	0	1
+1024	default	count(//file[@extension='jpg' or @extension='JPG'])	0.6.2	0.0	3.036	380488	1025	0	1
+1024	default	count(//file[@extension='jpg' or @extension='JPG'])	0.6.3	0.0	2.424	13671	1	0	1
+1024	default	//file[@extension='pdf'][last()]	0.6.2	1 node	2.846	461208	1025	0	1
+1024	default	//file[@extension='pdf'][last()]	0.6.3	1 node	2.436	15079	2	0	1
+1024	default	//file[@extension='pdf'][1]	0.6.2	1 node	3.019	461199	1025	0	1
+1024	default	//file[@extension='pdf'][1]	0.6.3	1 node	2.597	15070	2	0	1
+1024	default	//file[last()]	0.6.2	1 node	2.696	460183	1025	0	1
+1024	default	//file[last()]	0.6.3	1 node	2.359	14697	2	0	1
+1024	default	//file[@extension='jpg'][last()]	0.6.2	0 nodes	2.88	461208	1025	0	1
+1024	default	//file[@extension='jpg'][last()]	0.6.3	0 nodes	2.365	13013	1	0	1
+2048	default	count(//file/preceding-sibling::file)	0.6.2	2047.0	3.378	646579	2049	0	1
+2048	default	count(//file/preceding-sibling::file)	0.6.3	2047.0	3.303	646579	2049	0	1
+2048	default	count(//file/preceding-sibling::file/@name)	0.6.2	2047.0	177.085	126471645	2049	0	1
+2048	default	count(//file/preceding-sibling::file/@name)	0.6.3	2047.0	3.389	646597	2049	0	1
+2048	default	//file/following-sibling::file/@path	0.6.2	256 first page	179.666	126471113	2049	0	1
+2048	default	//file/following-sibling::file/@path	0.6.3	256 first page	8.947	3561702	2049	0	1
+2048	default	count(//file[following-sibling::file])	0.6.2	2047.0	18.739	909380	2049	0	1
+2048	default	count(//file[following-sibling::file])	0.6.3	2047.0	3.341	647172	2049	0	1
+2048	default	count(//file[preceding-sibling::file[@name='no-match']])	0.6.2	0.0	386.487	910274	2049	0	1
+2048	default	count(//file[preceding-sibling::file[@name='no-match']])	0.6.3	0.0	3.231	648066	2049	0	1
+2048	default	count(//file[@extension='pdf' or @extension='PDF'])	0.6.2	2048.0	3.449	747080	2049	0	1
+2048	default	count(//file[@extension='pdf' or @extension='PDF'])	0.6.3	2048.0	2.469	13647	1	0	1
+2048	default	count(//file[@extension='jpg' or @extension='JPG'])	0.6.2	0.0	3.957	747080	2049	0	1
+2048	default	count(//file[@extension='jpg' or @extension='JPG'])	0.6.3	0.0	2.437	13647	1	0	1
+2048	default	//file[@extension='pdf'][last()]	0.6.2	1 node	3.438	909720	2049	0	1
+2048	default	//file[@extension='pdf'][last()]	0.6.3	1 node	2.502	15079	2	0	1
+2048	default	//file[@extension='pdf'][1]	0.6.2	1 node	3.373	909711	2049	0	1
+2048	default	//file[@extension='pdf'][1]	0.6.3	1 node	2.592	15070	2	0	1
+2048	default	//file[last()]	0.6.2	1 node	3.004	908695	2049	0	1
+2048	default	//file[last()]	0.6.3	1 node	2.353	14697	2	0	1
+2048	default	//file[@extension='jpg'][last()]	0.6.2	0 nodes	3.339	909720	2049	0	1
+2048	default	//file[@extension='jpg'][last()]	0.6.3	0 nodes	2.265	13013	1	0	1
+10000	default	count(//file/preceding-sibling::file)	0.6.2	9999.0	8.134	3335990	10001	0	1
+10000	default	count(//file/preceding-sibling::file)	0.6.3	9999.0	8.123	3335990	10001	0	1
+10000	default	count(//file/preceding-sibling::file/@name)	0.6.2	worker	85.75	-	-	-	-
+10000	default	count(//file/preceding-sibling::file/@name)	0.6.3	9999.0	8.207	3336008	10001	0	1
+10000	default	//file/following-sibling::file/@path	0.6.2	worker	46.293	-	-	-	-
+10000	default	//file/following-sibling::file/@path	0.6.3	256 first page	34.694	15849591	10001	0	1
+10000	default	count(//file[following-sibling::file])	0.6.2	9999.0	340.518	4923079	10001	0	1
+10000	default	count(//file[following-sibling::file])	0.6.3	9999.0	8.263	3336583	10001	0	1
+10000	default	count(//file[preceding-sibling::file[@name='no-match']])	0.6.2	timeout	5005.807	-	-	-	-
+10000	default	count(//file[preceding-sibling::file[@name='no-match']])	0.6.3	0.0	12.686	3337477	10001	0	1
+10000	default	count(//file[@extension='pdf' or @extension='PDF'])	0.6.2	10000.0	14.911	3869259	10001	0	1
+10000	default	count(//file[@extension='pdf' or @extension='PDF'])	0.6.3	10000.0	8.145	13672	1	0	1
+10000	default	count(//file[@extension='jpg' or @extension='JPG'])	0.6.2	0.0	17.267	3869259	10001	0	1
+10000	default	count(//file[@extension='jpg' or @extension='JPG'])	0.6.3	0.0	8.173	13672	1	0	1
+10000	default	//file[@extension='pdf'][last()]	0.6.2	1 node	11.752	4523419	10001	0	1
+10000	default	//file[@extension='pdf'][last()]	0.6.3	1 node	6.613	15083	2	0	1
+10000	default	//file[@extension='pdf'][1]	0.6.2	1 node	10.912	4523410	10001	0	1
+10000	default	//file[@extension='pdf'][1]	0.6.3	1 node	5.988	15074	2	0	1
+10000	default	//file[last()]	0.6.2	1 node	10.088	4522394	10001	0	1
+10000	default	//file[last()]	0.6.3	1 node	6.71	14701	2	0	1
+10000	default	//file[@extension='jpg'][last()]	0.6.2	0 nodes	10.763	4523419	10001	0	1
+10000	default	//file[@extension='jpg'][last()]	0.6.3	0 nodes	6.108	13015	1	0	1
+10000	1048576	count(//file[@extension='pdf' or @extension='PDF'])	0.6.2	worker	18.677	-	-	-	-
+10000	1048576	count(//file[@extension='pdf' or @extension='PDF'])	0.6.3	10000.0	5.872	13672	1	0	1
+10000	1048576	count(//file[@extension='jpg' or @extension='JPG'])	0.6.2	worker	17.344	-	-	-	-
+10000	1048576	count(//file[@extension='jpg' or @extension='JPG'])	0.6.3	0.0	5.45	13648	1	0	1
+10000	1048576	//file[@extension='pdf'][last()]	0.6.2	worker	17.746	-	-	-	-
+10000	1048576	//file[@extension='pdf'][last()]	0.6.3	1 node	6.248	15083	2	0	1
+10000	1048576	//file[@extension='pdf'][1]	0.6.2	worker	18.614	-	-	-	-
+10000	1048576	//file[@extension='pdf'][1]	0.6.3	1 node	6.227	15074	2	0	1
+10000	1048576	//file[last()]	0.6.2	worker	22.15	-	-	-	-
+10000	1048576	//file[last()]	0.6.3	1 node	6.248	14701	2	0	1
+10000	1048576	//file[@extension='jpg'][last()]	0.6.2	worker	18.127	-	-	-	-
+10000	1048576	//file[@extension='jpg'][last()]	0.6.3	0 nodes	5.827	13015	1	0	1

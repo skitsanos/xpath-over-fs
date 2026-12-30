@@ -1,0 +1,45 @@
+shape	query	engine	dir_reads	metadata_reads	peak_entries	min_ms	median_ms	max_ms
+wide	count(//file[@extension='rs' or @extension='RS'])	reference	1	0	4097	3.540	3.632	9.276
+wide	count(//file[@extension='rs' or @extension='RS'])	auto	1	0	1	1.265	1.325	3.237
+wide	//file[@extension='rs'][last()]	reference	1	0	4097	3.075	3.175	3.236
+wide	//file[@extension='rs'][last()]	auto	1	0	2	1.304	1.355	1.457
+wide	//file[@extension='rs'][1]	reference	1	0	4097	3.107	3.168	3.443
+wide	//file[@extension='rs'][1]	auto	1	0	2	1.291	1.378	1.941
+wide	count(/directory/file)	reference	1	0	4097	2.257	2.364	2.736
+wide	count(/directory/file)	auto	1	0	1	1.106	1.179	1.700
+wide	count(//file[@extension='rs'])	reference	1	0	4097	2.965	3.100	3.443
+wide	count(//file[@extension='rs'])	auto	1	0	1	1.275	1.321	1.439
+wide	count(//file[@extension='rs'][@size > 0])	reference	1	1024	4097	4.520	5.055	7.278
+wide	count(//file[@extension='rs'][@size > 0])	auto	1	1024	1025	2.631	3.331	5.153
+wide	sum(//file[@extension='rs' or @extension='RS']/@size)	reference	1	1024	4097	4.883	5.221	7.639
+wide	sum(//file[@extension='rs' or @extension='RS']/@size)	auto	1	1024	1025	2.582	2.801	4.240
+wide	sum(//file/@size)	reference	1	4096	4097	8.215	9.705	13.435
+wide	sum(//file/@size)	auto	1	4096	4097	7.493	8.520	11.273
+wide	(//file)[1]	reference	1	0	4097	2.399	2.499	3.261
+wide	(//file)[1]	auto	1	0	2	1.285	1.349	1.504
+wide	//file[1]	reference	1	0	4097	2.426	2.496	4.336
+wide	//file[1]	auto	1	0	2	1.252	1.344	2.127
+wide	boolean(//file)	reference	1	0	4097	2.242	2.321	4.125
+wide	boolean(//file)	auto	1	0	2	1.257	1.334	1.504
+deep	count(//file[@extension='rs' or @extension='RS'])	reference	128	0	4224	6.586	7.071	18.096
+deep	count(//file[@extension='rs' or @extension='RS'])	auto	128	0	2	4.450	4.847	7.083
+deep	//file[@extension='rs'][last()]	reference	128	0	4224	6.211	6.496	8.809
+deep	//file[@extension='rs'][last()]	auto	128	0	3	4.478	4.863	12.616
+deep	//file[@extension='rs'][1]	reference	128	0	4224	5.971	6.418	8.457
+deep	//file[@extension='rs'][1]	auto	128	0	3	4.591	4.795	6.593
+deep	count(/directory/file)	reference	1	0	34	0.033	0.036	0.047
+deep	count(/directory/file)	auto	1	0	1	0.025	0.035	0.051
+deep	count(//file[@extension='rs'])	reference	128	0	4224	5.953	6.249	12.213
+deep	count(//file[@extension='rs'])	auto	128	0	2	4.478	4.661	6.446
+deep	count(//file[@extension='rs'][@size > 0])	reference	128	1024	4224	8.902	9.441	18.736
+deep	count(//file[@extension='rs'][@size > 0])	auto	128	1024	1025	6.922	7.669	21.485
+deep	sum(//file[@extension='rs' or @extension='RS']/@size)	reference	128	1024	4224	9.103	10.068	18.342
+deep	sum(//file[@extension='rs' or @extension='RS']/@size)	auto	128	1024	1025	6.956	7.513	14.360
+deep	sum(//file/@size)	reference	128	4096	4224	16.312	17.207	21.021
+deep	sum(//file/@size)	auto	128	4096	4097	14.774	15.811	17.902
+deep	(//file)[1]	reference	128	0	4224	5.269	5.602	7.128
+deep	(//file)[1]	auto	128	0	3	4.354	4.626	8.770
+deep	//file[1]	reference	128	0	4224	5.345	5.639	9.215
+deep	//file[1]	auto	128	0	3	4.540	4.777	8.022
+deep	boolean(//file)	reference	1	0	34	0.032	0.039	0.103
+deep	boolean(//file)	auto	1	0	3	0.027	0.035	0.070

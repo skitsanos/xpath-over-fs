@@ -1,6 +1,7 @@
 use super::*;
 
-const SLOW: &str = "//file[following-sibling::file[@name='no-match']]";
+// A nested, context-dependent workload outside the sibling existence plan.
+const SLOW: &str = "//file[following-sibling::file[following-sibling::file[@name='no-match']]]";
 
 #[test]
 fn result_cap_precedes_conversion_and_advances_queue() -> TestResult {
@@ -208,8 +209,7 @@ fn simultaneous_queries_wait_their_turn() -> TestResult {
     let cancel = |id: u32| json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}});
     let mut c = Client::new(temp.path(), &["queue=3"]);
     // Hold the worker until the cancellation, even on a fast release build.
-    let endless = "//file[following-sibling::file[following-sibling::file[@name='no-match']]]";
-    c.send(query(1, endless));
+    c.send(query(1, SLOW));
     c.send(query(2, "count(//file)"));
     c.send(query(3, "'cancelled while waiting'"));
     c.send(query(4, "count(//directory)"));
