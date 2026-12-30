@@ -72,8 +72,12 @@ fn filtered_sibling_counts_fit_a_small_worker() -> TestResult {
     for axis in ["preceding", "following"] {
         for suffix in ["", "[1]"] {
             let expr = format!("count(//file[@extension='pdf']/{axis}-sibling::file{suffix})");
-            let answer = c.query(&expr);
-            assert_eq!(answer["result"]["value"], 1023.0, "{expr}: {answer}");
+            let reversed = expr.replace("@extension='pdf'", "'pdf'=@extension");
+            let target = format!("count(//file/{axis}-sibling::file[@extension='pdf']{suffix})");
+            for path in [expr, reversed, target] {
+                let answer = c.query(&path);
+                assert_eq!(answer["result"]["value"], 1023.0, "{path}: {answer}");
+            }
         }
     }
     Ok(())
@@ -134,6 +138,8 @@ fn discovery_and_retention_limits() -> TestResult {
         tiny.call("fs_query", args.clone())["error"]["code"],
         "retention_limit"
     );
+    assert_eq!(tiny.query("true()")["result"]["value"], true);
+    assert_eq!(tiny.query("//file")["complete"], true);
     let mut short = Client::new(root, &["ttl_ms=1"]);
     let expiring = short.call("fs_query", args)["cursor"].clone();
     std::thread::sleep(std::time::Duration::from_millis(20));

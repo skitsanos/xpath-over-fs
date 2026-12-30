@@ -1,6 +1,6 @@
 [package]
 name = "xpath-over-fs"
-version = "0.6.1"
+version = "0.6.2"
 default-run = "xfsq"
 edition = "2024"
 description = "XPath query compilation and read-only native filesystem navigation"

@@ -1,0 +1,33 @@
+shape	query	engine	dir_reads	metadata_reads	peak_entries	min_ms	median_ms	max_ms
+wide	count(/directory/file)	reference	1	0	4097	2.349	2.534	4.790
+wide	count(/directory/file)	auto	1	0	1	1.137	1.247	2.113
+wide	count(//file[@extension='rs'])	reference	1	0	4097	3.122	3.411	7.890
+wide	count(//file[@extension='rs'])	auto	1	0	1	1.308	1.394	5.885
+wide	count(//file[@extension='rs'][@size > 0])	reference	1	1024	4097	4.897	5.972	10.229
+wide	count(//file[@extension='rs'][@size > 0])	auto	1	1024	1025	2.951	3.618	5.921
+wide	sum(//file[@extension='rs' or @extension='RS']/@size)	reference	1	1024	4097	4.940	6.157	17.990
+wide	sum(//file[@extension='rs' or @extension='RS']/@size)	auto	1	1024	1025	2.649	3.598	5.984
+wide	sum(//file/@size)	reference	1	4096	4097	10.336	11.639	20.103
+wide	sum(//file/@size)	auto	1	4096	4097	9.153	10.435	15.880
+wide	(//file)[1]	reference	1	0	4097	2.458	2.663	6.053
+wide	(//file)[1]	auto	1	0	2	1.310	1.461	2.753
+wide	//file[1]	reference	1	0	4097	2.533	2.712	4.809
+wide	//file[1]	auto	1	0	2	1.294	1.428	5.635
+wide	boolean(//file)	reference	1	0	4097	2.351	2.488	5.264
+wide	boolean(//file)	auto	1	0	2	1.344	1.407	2.196
+deep	count(/directory/file)	reference	1	0	34	0.031	0.035	0.073
+deep	count(/directory/file)	auto	1	0	1	0.024	0.027	0.054
+deep	count(//file[@extension='rs'])	reference	128	0	4224	6.176	6.984	16.683
+deep	count(//file[@extension='rs'])	auto	128	0	2	4.620	5.106	9.429
+deep	count(//file[@extension='rs'][@size > 0])	reference	128	1024	4224	9.363	10.684	18.448
+deep	count(//file[@extension='rs'][@size > 0])	auto	128	1024	1025	7.632	8.613	17.818
+deep	sum(//file[@extension='rs' or @extension='RS']/@size)	reference	128	1024	4224	10.158	10.986	22.855
+deep	sum(//file[@extension='rs' or @extension='RS']/@size)	auto	128	1024	1025	7.716	8.212	10.517
+deep	sum(//file/@size)	reference	128	4096	4224	17.713	18.851	37.630
+deep	sum(//file/@size)	auto	128	4096	4097	15.816	17.579	32.163
+deep	(//file)[1]	reference	128	0	4224	5.505	6.104	12.713
+deep	(//file)[1]	auto	128	0	3	4.506	4.994	8.471
+deep	//file[1]	reference	128	0	4224	5.544	6.244	17.814
+deep	//file[1]	auto	128	0	3	4.653	5.218	15.133
+deep	boolean(//file)	reference	1	0	34	0.033	0.046	0.096
+deep	boolean(//file)	auto	1	0	3	0.029	0.038	0.125

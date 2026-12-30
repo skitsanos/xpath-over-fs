@@ -215,6 +215,28 @@ impl<'tree> Node<'tree> {
             .map(move |i| self.tree.node(i)))
     }
 
+    /// Contiguous listing indices let sibling scans start next to the file.
+    pub(crate) fn siblings_on_axis(
+        self,
+        preceding: bool,
+    ) -> Result<impl Iterator<Item = Self> + 'tree, TreeError> {
+        let parent = self.parent().expect("file has a parent");
+        let range = self.tree.child_range(parent.index)?;
+        let mut indices = if preceding {
+            range.start..self.index
+        } else {
+            self.index + 1..range.end
+        };
+        Ok(std::iter::from_fn(move || {
+            let i = if preceding {
+                indices.next_back()
+            } else {
+                indices.next()
+            };
+            i.map(|i| self.tree.node(i))
+        }))
+    }
+
     /// Cached children cost no additional entries. None signals budget exhaustion.
     pub(crate) fn bounded_children(
         self,

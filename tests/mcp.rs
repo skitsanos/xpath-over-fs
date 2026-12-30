@@ -3,6 +3,8 @@
 #[path = "mcp/bounds.rs"]
 mod bounds;
 mod common;
+#[path = "mcp/contract.rs"]
+mod contract;
 #[path = "mcp/host.rs"]
 mod host;
 

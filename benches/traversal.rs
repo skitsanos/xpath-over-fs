@@ -155,6 +155,15 @@ fn cases(shape: &Shape, root: &Path) -> Result<Vec<Case>> {
             FILES / 4 + 1,
         )?,
         Case::new(
+            "sum(//file[@extension='rs' or @extension='RS']/@size)",
+            QueryValue::Number(512.0),
+            EvaluationStats {
+                metadata_reads: FILES / 4,
+                ..full
+            },
+            FILES / 4 + 1,
+        )?,
+        Case::new(
             "sum(//file/@size)",
             QueryValue::Number(512.0),
             EvaluationStats {

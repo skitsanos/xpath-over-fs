@@ -106,7 +106,7 @@ impl Active {
         let deadline = Instant::now() + Duration::from_millis(query.limits.timeout_ms as u64);
         let payload = serde_json::to_vec(&Job {
             identity: binding.identity,
-            limits: query.limits,
+            limits: pages::worker_limits(query.limits, &query.workspace, &query.client),
             exclude: policy.exclude.clone(),
             xpath: query.xpath.clone(),
         })?;

@@ -12,6 +12,7 @@ pub(super) enum Plan<'a> {
     Exists { negate: bool },
     CountChildren,
     SumSizes,
+    SumFiltered(&'a str, Option<&'a str>),
     CountNonempty(&'a str),
     Count(FileTest<'a>),
 }
@@ -40,7 +41,7 @@ pub(super) fn select(expr: &Expr) -> Option<Plan<'_>> {
             };
             match call.name.local.as_str() {
                 "count" if direct_files(arg) => Some(Plan::CountChildren),
-                "sum" if all_sizes(arg) => Some(Plan::SumSizes),
+                "sum" => sum_plan(arg),
                 "count" => count_plan(recursive_files(arg)?),
                 "boolean" | "not" if recursive_files(arg)?.is_empty() => Some(Plan::Exists {
                     negate: call.name.local == "not",
@@ -99,7 +100,11 @@ pub(super) fn file_test(predicates: &[Expr]) -> Option<FileTest<'_>> {
     let [Expr::Equality(left, EqualityOp::Eq, right)] = predicates else {
         return None;
     };
-    let Expr::Path(PathExpr::Location(path)) = left.as_ref() else {
+    attribute_literal(left, right).or_else(|| attribute_literal(right, left))
+}
+
+fn attribute_literal<'a>(attr: &'a Expr, literal: &'a Expr) -> Option<FileTest<'a>> {
+    let Expr::Path(PathExpr::Location(path)) = attr else {
         return None;
     };
     let [step] = path.steps.as_slice() else {
@@ -108,7 +113,7 @@ pub(super) fn file_test(predicates: &[Expr]) -> Option<FileTest<'_>> {
     if path.is_absolute || !step.predicates.is_empty() {
         return None;
     }
-    let PrimaryExpr::Literal(value) = primary(right)? else {
+    let PrimaryExpr::Literal(value) = primary(literal)? else {
         return None;
     };
     if named(step, Axis::Attribute, "name") {
@@ -120,19 +125,36 @@ pub(super) fn file_test(predicates: &[Expr]) -> Option<FileTest<'_>> {
     }
 }
 
-fn all_sizes(expr: &Expr) -> bool {
+fn extension(expr: &Expr) -> Option<&str> {
+    match file_test(std::slice::from_ref(expr))? {
+        FileTest::Extension(ext) => Some(ext),
+        _ => None,
+    }
+}
+
+fn sum_plan(expr: &Expr) -> Option<Plan<'_>> {
     let Expr::Path(PathExpr::Location(path)) = expr else {
-        return false;
+        return None;
     };
     let [desc, files, size] = path.steps.as_slice() else {
-        return false;
+        return None;
     };
-    path.is_absolute
-        && desc.axis == Axis::DescendantOrSelf
-        && desc.node_test == NodeTest::Node
-        && named(files, Axis::Child, "file")
-        && named(size, Axis::Attribute, "size")
-        && path.steps.iter().all(|step| step.predicates.is_empty())
+    if !path.is_absolute
+        || desc.axis != Axis::DescendantOrSelf
+        || desc.node_test != NodeTest::Node
+        || !desc.predicates.is_empty()
+        || !named(files, Axis::Child, "file")
+        || !named(size, Axis::Attribute, "size")
+        || !size.predicates.is_empty()
+    {
+        return None;
+    }
+    match files.predicates.as_slice() {
+        [] => Some(Plan::SumSizes),
+        [Expr::Or(a, b)] => Some(Plan::SumFiltered(extension(a)?, Some(extension(b)?))),
+        [filter] => Some(Plan::SumFiltered(extension(filter)?, None)),
+        _ => None,
+    }
 }
 
 fn count_plan(predicates: &[Expr]) -> Option<Plan<'_>> {
@@ -142,9 +164,7 @@ fn count_plan(predicates: &[Expr]) -> Option<Plan<'_>> {
     let [filter, Expr::Relational(left, RelationalOp::Gt, right)] = predicates else {
         return None;
     };
-    let FileTest::Extension(ext) = file_test(std::slice::from_ref(filter))? else {
-        return None;
-    };
+    let ext = extension(filter)?;
     let Expr::Path(PathExpr::Location(path)) = left.as_ref() else {
         return None;
     };

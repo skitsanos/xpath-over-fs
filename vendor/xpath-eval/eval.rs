@@ -353,7 +353,23 @@ pub(crate) fn evaluate_truth<'ctx, 'hook, N: Node<'ctx>>(
     match expr {
         Expr::Or(l, r) => Ok(evaluate_truth(l, ctx)? || evaluate_truth(r, ctx)?),
         Expr::And(l, r) => Ok(evaluate_truth(l, ctx)? && evaluate_truth(r, ctx)?),
-        Expr::Path(PathExpr::Location(loc)) => location_path_exists(loc, ctx),
+        Expr::Path(PathExpr::Location(loc)) => {
+            let start = if loc.is_absolute {
+                axes::root_of(ctx.node)
+            } else {
+                ctx.node
+            };
+            location_path_exists(loc, std::slice::from_ref(&start), ctx)
+        }
+        Expr::Path(PathExpr::FilterLocation(filter, loc)) if ends_in_descendants(loc) => {
+            // A grouped start still needs its full context for predicates like last().
+            let Value::NodeSet(start) = evaluate_filter_expr(filter, ctx)? else {
+                return Err(EvalError::ExpectedNodeSet {
+                    context: "path expression left of '/'",
+                });
+            };
+            location_path_exists(loc, &start, ctx)
+        }
         Expr::Path(PathExpr::Filter(FilterExpr {
             primary,
             predicates,
@@ -377,16 +393,25 @@ pub(crate) fn evaluate_truth<'ctx, 'hook, N: Node<'ctx>>(
     }
 }
 
+fn ends_in_descendants(loc: &LocationPath) -> bool {
+    match loc.steps.as_slice() {
+        [.., last] if matches!(last.axis, Axis::Descendant | Axis::DescendantOrSelf) => true,
+        [.., before, last] => is_plain_descendant_or_self(before) && last.axis == Axis::Child,
+        _ => false,
+    }
+}
+
 /// Whether `loc` selects at least one node. All steps but the last are
 /// evaluated as usual; the last stops at its first node that passes the
 /// node test and every predicate, provided no predicate depends on
 /// proximity position.
 fn location_path_exists<'ctx, 'hook, N: Node<'ctx>>(
     loc: &LocationPath,
+    start: &[N],
     ctx: &EvaluationContext<'ctx, 'hook, N>,
 ) -> Result<bool, EvalError> {
     let Some((last, init)) = loc.steps.split_last() else {
-        return Ok(true);
+        return Ok(!start.is_empty());
     };
     // Keep `//X` (`descendant-or-self::node()/child::X`) together, as
     // `evaluate_location_steps` does.
@@ -401,18 +426,13 @@ fn location_path_exists<'ctx, 'hook, N: Node<'ctx>>(
         _ => (last.axis, init),
     };
     if !last.predicates.iter().all(is_position_independent) {
-        return Ok(!evaluate_location_path(loc, vec![ctx.node], ctx)?.is_empty());
+        return Ok(!evaluate_location_steps(&loc.steps, start.to_vec(), ctx)?.is_empty());
     }
-    let start = if loc.is_absolute {
-        axes::root_of(ctx.node)
-    } else {
-        ctx.node
-    };
     let evaluated;
     let nodes: &[N] = if init.is_empty() {
-        std::slice::from_ref(&start)
+        start
     } else {
-        evaluated = evaluate_location_steps(init, vec![start], ctx)?;
+        evaluated = evaluate_location_steps(init, start.to_vec(), ctx)?;
         &evaluated
     };
     if axis == Axis::Descendant

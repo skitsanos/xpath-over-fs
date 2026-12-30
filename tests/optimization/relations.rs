@@ -138,6 +138,14 @@ fn filtered_origins_select_unfiltered_neighbors_in_document_order() -> TestResul
     std::os::unix::fs::symlink("a", root.join("h"))?;
     for axis in ["preceding", "following"] {
         for suffix in ["", "[1]"] {
+            for target in ["@extension='pdf'", "'d.txt'=@name", "@name='none'"] {
+                for origin in ["", "['pdf'=@extension]"] {
+                    let path = format!("//file{origin}/{axis}-sibling::file[{target}]{suffix}");
+                    for expr in [&path, &format!("count({path})")] {
+                        boundaries(expr, root, 12 + usize::from(cfg!(unix)))?;
+                    }
+                }
+            }
             for test in ["@extension='pdf'", "@name='b.pdf'", "@name='none'"] {
                 let path = format!("//file[{test}]/{axis}-sibling::file{suffix}");
                 for expr in [&path, &format!("count({path})")] {
@@ -175,18 +183,84 @@ fn filtered_sibling_errors_follow_discovery_then_document_order() -> TestResult 
     fs::write(&first, [])?;
     fs::write(root.join(OsStr::from_bytes(b"z.\xfe")), [])?;
     for axis in ["preceding", "following"] {
-        let q = CompiledQuery::compile(&format!("//file[@extension='pdf']/{axis}-sibling::file"))?;
-        assert!(
-            matches!(compare(&q,root,QueryLimits::default()), Err(EvaluationError::Encoding(e)) if e.path() == first)
-        );
-        let limited = QueryLimits {
-            max_depth: Some(1),
-            max_entries: None,
-        };
-        assert!(matches!(
-            compare(&q, root, limited),
-            Err(EvaluationError::DepthLimit { .. })
-        ));
+        for filter in ["@extension='pdf'", "'pdf'=@extension"] {
+            let q = CompiledQuery::compile(&format!("//file[{filter}]/{axis}-sibling::file"))?;
+            assert!(
+                matches!(compare(&q,root,QueryLimits::default()), Err(EvaluationError::Encoding(e)) if e.path() == first)
+            );
+            let limited = QueryLimits {
+                max_depth: Some(1),
+                max_entries: None,
+            };
+            assert!(matches!(
+                compare(&q, root, limited),
+                Err(EvaluationError::DepthLimit { .. })
+            ));
+        }
     }
     Ok(())
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn target_checks_skip_unreachable_files_and_follow_axis_order() -> TestResult {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let a = root.join(OsStr::from_bytes(b"a.\xff"));
+    let b = root.join(OsStr::from_bytes(b"b.\xfe"));
+    fs::write(&a, [])?;
+    let q = CompiledQuery::compile("//file/preceding-sibling::file[@extension='pdf'][1]")?;
+    compare(&q, root, QueryLimits::default())?;
+    fs::write(&b, [])?;
+    fs::write(root.join("z.pdf"), [])?;
+    assert!(
+        matches!(compare(&q,root,QueryLimits::default()), Err(EvaluationError::Encoding(e)) if e.path() == a)
+    );
+    let q = CompiledQuery::compile("//file/following-sibling::file['pdf'=@extension]")?;
+    assert!(
+        matches!(compare(&q,root,QueryLimits::default()), Err(EvaluationError::Encoding(e)) if e.path() == b)
+    );
+    fs::rename(&a, root.join(OsStr::from_bytes(b"a.\xff.txt")))?;
+    let near = root.join(OsStr::from_bytes(b"b.\xfe.txt"));
+    fs::rename(&b, &near)?;
+    let q =
+        CompiledQuery::compile("//file[@extension='pdf']/preceding-sibling::file[@name='x'][1]")?;
+    assert!(
+        matches!(compare(&q,root,QueryLimits::default()), Err(EvaluationError::Encoding(e)) if e.path() == near)
+    );
+    Ok(())
+}
+
+#[test]
+fn literal_first_filters_keep_counts_and_relationships() -> TestResult {
+    let fixture = Reference::new()?;
+    let root = &fixture.root;
+    #[cfg(unix)]
+    fs::write(root.join("trailing."), [])?;
+    for (attr, literal) in [
+        ("extension", "rs"),
+        ("name", "Cargo.toml"),
+        ("extension", ""),
+    ] {
+        for suffix in [
+            "",
+            "/preceding-sibling::file",
+            "/following-sibling::file[1]",
+        ] {
+            let path = format!("//file['{literal}'=@{attr}]{suffix}");
+            for expr in [path.clone(), format!("count({path})")] {
+                boundaries(&expr, root, 12 + usize::from(cfg!(unix)))?;
+            }
+        }
+    }
+    let count = CompiledQuery::compile("count(//file['rs'=@extension])")?;
+    let (_, auto, reference) = compare(&count, root, QueryLimits::default())?;
+    assert!(auto.peak_retained_entries < reference.peak_retained_entries);
+    boundaries(
+        "//file['rs'=@extension]/ancestor::directory[file['Cargo.toml'=@name]][1]",
+        root,
+        13,
+    )?;
+    boundaries("count(//file['rs'=@extension][@size>0])", root, 13)
 }

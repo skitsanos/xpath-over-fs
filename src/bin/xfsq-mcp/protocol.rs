@@ -110,7 +110,15 @@ pub fn dispatch<'a>(request: &'a Value, policy: &Policy) -> Request<'a> {
     if !meta.missing_required_keys(&version).is_empty() {
         return bad_params();
     }
-    let client = json!(meta.client_info()).to_string();
+    // rmcp returns None for both omission and a failed decode. Only
+    // omission belongs to the anonymous continuation scope.
+    let info = meta.client_info();
+    if let Some(raw) = params["_meta"].get("io.modelcontextprotocol/clientInfo")
+        && (!raw.is_object() || info.is_none())
+    {
+        return bad_params();
+    }
+    let client = json!(info).to_string();
     match method {
         "server/discover" => Reply(result(id, discover())),
         "ping" => Reply(result(id, json!({}))),
@@ -171,18 +179,54 @@ pub fn read(reader: &mut impl BufRead, limit: usize) -> io::Result<Option<Result
     })))
 }
 
-pub fn send(message: Value, policy: &Policy) -> io::Result<()> {
+// Retain the category and position when the diagnostic (including its
+// escaped text copy) exceeds the reply limit. Never slice UTF-8 bytes.
+fn compact_fault(result: &Value) -> Fault {
+    let diagnostic = &result["structuredContent"]["error"];
+    let message = match diagnostic["code"].as_str() {
+        Some("syntax") => "Invalid XPath syntax",
+        Some("unsupported") => "Unsupported XPath expression",
+        _ => return fault("response_limit"),
+    };
+    let mut error = diagnostic.clone();
+    error["message"] = json!(message);
+    error
+}
+
+fn encode(message: Value, limit: usize) -> io::Result<Vec<u8>> {
     let mut data = serde_json::to_vec(&message)?;
-    if data.len() + 1 > policy.limits.response_bytes {
+    if data.len() + 1 > limit {
         let error = if message["result"].get("isError").is_some() {
-            tool_result(&message["id"], Err(fault("response_limit")))
+            tool_result(&message["id"], Err(compact_fault(&message["result"])))
         } else {
             rpc_error(&message["id"], -32603, "Response too large")
         };
         data = serde_json::to_vec(&error)?;
     }
     data.push(b'\n');
+    Ok(data)
+}
+
+pub fn send(message: Value, policy: &Policy) -> io::Result<()> {
+    let data = encode(message, policy.limits.response_bytes)?;
     let mut out = io::stdout().lock();
     out.write_all(&data)?;
     out.flush()
+}
+
+#[test]
+fn escaped_diagnostics_can_use_the_last_byte_of_the_line() {
+    let error = json!({"code":"syntax","message":"é\\\t\"".repeat(2200),"offset":7});
+    let message = tool_result(&json!(1), Err(error));
+    let bytes = message.to_string().len() + 1;
+    assert_eq!(encode(message.clone(), bytes).unwrap().len(), bytes);
+    let compact = encode(message, bytes - 1).unwrap();
+    assert!(compact.len() < 16384);
+    let reply: Value = serde_json::from_slice(&compact).unwrap();
+    let data = &reply["result"]["structuredContent"];
+    assert_eq!(data["error"]["code"], "syntax");
+    assert_eq!(data["error"]["offset"], 7);
+    let text: Value =
+        serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(data, &text);
 }

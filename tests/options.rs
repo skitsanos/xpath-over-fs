@@ -18,7 +18,11 @@ const COMPLETE_WALKS: &[&str] = &[
     "count(//file[@name='Cargo.toml'])",
     "count(//file[@extension='rs'][@size > 0])",
     "sum(//file/@size)",
+    "sum(//file[@extension='rs']/@size)",
+    "sum(//file['rs'=@extension or @extension='RS']/@size)",
     "//file/preceding-sibling::file",
+    "//file/preceding-sibling::file[@extension='rs'][1]",
+    "count(//file['rs'=@extension]/following-sibling::file[@name='README.md'])",
     "count(//file/following-sibling::file)",
     "//file[@extension='rs']/following-sibling::file[1]",
     "count(//file[@name='README.md']/preceding-sibling::file)",
@@ -205,6 +209,8 @@ mod denied {
         for source in [
             "boolean(//directory[@name='a'])",
             "not(//directory[@name='a'])",
+            "boolean((/directory)//directory[@name='a'])",
+            "not((/directory)[1]//directory[@name='a'])",
         ] {
             let strict = CompiledQuery::compile(source)?.evaluate(root)?;
             let report = evaluate(root, source, &skip());
@@ -213,6 +219,8 @@ mod denied {
         }
         for source in [
             "boolean(//directory[@name='b'])",
+            "boolean((/directory)//directory[@name='b'])",
+            "boolean((/directory)//directory[@name='a'][file])",
             "boolean(//directory[@name='a'][file])",
         ] {
             let strict = CompiledQuery::compile(source)?.evaluate(root);
@@ -293,6 +301,12 @@ fn undecodable_names_are_reported_once_per_entry() -> TestResult {
     fs::write(&bad, "text")?;
     for (source, expected) in [
         ("count(//file[@extension='rs'])", 4.0),
+        ("count(//file['rs'=@extension])", 4.0),
+        (
+            "count(//file/preceding-sibling::file[@extension='rs'][1])",
+            1.0,
+        ),
+        ("sum(//file[@extension='rs' or @extension='RS']/@size)", 5.0),
         ("count(//file[@name='Cargo.toml'])", 2.0),
         ("count(//file[@extension='rs'][@size > 0])", 1.0),
     ] {

@@ -78,7 +78,8 @@ pub fn list(policy: &Policy) -> Value {
         json!({"properties":fields,"required":fields.as_object().unwrap().keys().collect::<Vec<_>>(),"additionalProperties":false}),
         &defs,
     );
-    let xpath = json!({"type":"string","maxLength":policy.limits.query_bytes});
+    let xpath = json!({"type":"string","maxLength":policy.limits.query_bytes,
+        "description":format!("XPath limited to {} UTF-8 bytes. maxLength counts characters.",policy.limits.query_bytes)});
     let validate = tool(
         "fs_validate",
         "Compile metadata XPath without accessing any workspace.",
@@ -161,8 +162,11 @@ pub fn action<'a>(name: &str, args: &'a Value, policy: &Policy) -> Result<Action
             "page_size" => &mut limits.page_size,
             _ => return Err(fault("input")),
         };
-        let n = value.as_u64().ok_or_else(|| fault("input"))?;
-        if n > *bound as u64 || (field == "page_size" && n == 0) {
+        // JSON Schema integers include 1.0 and 1e0. All supported host
+        // ceilings are exactly representable. Check before converting.
+        let n = value.as_f64().ok_or_else(|| fault("input"))?;
+        let minimum = if field == "page_size" { 1.0 } else { 0.0 };
+        if n.fract() != 0.0 || !(minimum..=*bound as f64).contains(&n) {
             return Err(fault("input"));
         }
         *bound = n as usize;

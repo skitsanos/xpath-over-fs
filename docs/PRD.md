@@ -106,7 +106,7 @@ The [experimental content profile](content-xfs-008.md) adds only a terminal `fs:
 
 Return a document-ordered, duplicate-free node collection or a scalar boolean, number or string. A node result distinguishes document, entry and attribute nodes. A successful empty collection differs from an error. Results must remain usable after the evaluation cache is released.
 
-For boolean existence and negation on a final descendant step with position-independent predicates, test each candidate before listing its children. Stop at the first match. A predicate that needs children still reads them. Earlier subtrees and complete sibling listings needed to reach the match still count toward limits and can report errors. Full collections and position-dependent filters retain their discovery behavior.
+For boolean existence and negation on a final descendant step with position-independent predicates, test each candidate before listing its children. Stop at the first match. This also applies after grouped or filtered starting expressions. Evaluate the starting expression and its predicates in full first. A predicate that needs children still reads them. Earlier subtrees and complete sibling listings needed to reach the match still count toward limits and can report errors. Full collections and position-dependent filters retain their discovery behavior.
 
 ## 4. Architecture
 
@@ -120,7 +120,7 @@ The public library owns the query and result types. Keep evaluator-specific trai
 | Node and attribute adapter | Implement the evaluator's [node contract](https://docs.rs/xpath-eval/0.4.1/xpath_eval/trait.Node.html) with small copyable handles referring to the session. Resolve attribute values on demand |
 | Reference evaluator | Use the generic XPath 1.0 evaluator with [local corrections](../vendor/xpath-eval/README.md) for rounding, substring, sums and lazy descendant tests. Preserve this path as a correctness baseline |
 | Result boundary | Check session failures before returning owned results. Distinguish invalid syntax, unsupported features, evaluation errors, encoding errors, I/O failures and exceeded limits |
-| Query planner | Recognize [specific file counts, positions and existence tests](optimization-xfs-007.md#applicability) and [selected relationship and size queries](phase-6.md#query-plans) in the validated syntax tree. [File sibling plans](issues/XFS-035.md) also accept a literal name or extension filter on the starting files. Use the reference evaluator for every other expression |
+| Query planner | Recognize [specific file counts, positions and existence tests](optimization-xfs-007.md#applicability) and [selected relationship and size queries](phase-6.md#query-plans) in the validated syntax tree. File plans recognize either order of literal equality. [Sibling queries](issues/XFS-042.md) may filter starting and selected files independently. [Size totals](issues/XFS-044.md) may filter by one or two literal extensions. Use the reference evaluator for every other expression |
 
 **Failure handling.** The node trait has no I/O error return. Under the default library policy, record the first failure, stop further filesystem work and discard any provisional evaluator result. Under the skip policy, record failures below the root and let the evaluator see an empty directory or an absent attribute. Commit each listing's entries, counts and diagnostics together. If iteration fails, discard that listing's provisional work and report the directory failure under the same policy. Preserve earlier directories' diagnostics. Include the operation and native path on I/O errors, and a query location when available for expression errors.
 
@@ -138,11 +138,13 @@ The public library owns the query and result types. Keep evaluator-specific trai
 | 3 · First release | Pass the contract suite and document [measured traversal behavior](qualification-0.1.0.md#traversal-benchmark) | [XFS-006](issues/XFS-006.md) |
 | 4 · Optimization | Demonstrate [reduced retention with equivalent results and failures](optimization-xfs-007.md) on selected queries | [XFS-007](issues/XFS-007.md) |
 | 5 · Optional extensions | Evaluate [explicit content search](content-xfs-008.md) and a [thin command-line client](cli.md) independently | [XFS-008](issues/XFS-008.md), [XFS-009](issues/XFS-009.md) |
-| 6 · Review follow-ups | [Retest corrections and document remaining platform gaps](phase-6.md) | [XFS-010 through XFS-017, XFS-023 through XFS-028](#review-follow-ups), [XFS-035](issues/XFS-035.md), [XFS-036](issues/XFS-036.md), [XFS-039](issues/XFS-039.md) |
-| 7 · Agent usage and MCP | [Qualify bounded, read-only agent queries](#6-agent-usage-and-mcp) and measure their cost against equivalent filesystem operations | [XFS-018](issues/XFS-018.md), [XFS-019](issues/XFS-019.md), [XFS-020](issues/XFS-020.md), [XFS-021](issues/XFS-021.md), [XFS-022](issues/XFS-022.md), [XFS-030](issues/XFS-030.md), [XFS-031](issues/XFS-031.md), [XFS-032](issues/XFS-032.md), [XFS-033](issues/XFS-033.md), [XFS-034](issues/XFS-034.md), [XFS-037](issues/XFS-037.md), [XFS-038](issues/XFS-038.md) |
+| 6 · Review follow-ups | [Retest corrections and document remaining platform gaps](phase-6.md) | [XFS-010 through XFS-017, XFS-023 through XFS-028](#review-follow-ups), [XFS-035](issues/XFS-035.md), [XFS-036](issues/XFS-036.md), [XFS-039](issues/XFS-039.md), [XFS-040](issues/XFS-040.md), [XFS-041](issues/XFS-041.md), [XFS-042](issues/XFS-042.md), [XFS-044](issues/XFS-044.md), [XFS-046](issues/XFS-046.md) |
+| 7 · Agent usage and MCP | [Qualify bounded, read-only agent queries](#6-agent-usage-and-mcp) and measure their cost against equivalent filesystem operations | [XFS-018](issues/XFS-018.md), [XFS-019](issues/XFS-019.md), [XFS-020](issues/XFS-020.md), [XFS-021](issues/XFS-021.md), [XFS-022](issues/XFS-022.md), [XFS-030](issues/XFS-030.md), [XFS-031](issues/XFS-031.md), [XFS-032](issues/XFS-032.md), [XFS-033](issues/XFS-033.md), [XFS-034](issues/XFS-034.md), [XFS-037](issues/XFS-037.md), [XFS-038](issues/XFS-038.md), [XFS-043](issues/XFS-043.md), [XFS-045](issues/XFS-045.md), [XFS-047](issues/XFS-047.md), [XFS-048](issues/XFS-048.md) |
 | 8 · Distribution | [Build, verify and publish native archives and checksums from version tags](releases.md) | [XFS-029](issues/XFS-029.md) |
 
 ### Review follow-ups
+
+The [review of the v0.6.1 release](review-0.6.1.md) records nine follow-ups, XFS-040 through XFS-048. The [0.6.2 qualification report](qualification-0.6.2.md) covers the nine fixes, benchmark comparisons and remaining platform checks.
 
 The [0.6.1 qualification report](qualification-0.6.1.md) covers XFS-033 through XFS-039, including comparisons with v0.6.0 and remaining platform checks.
 
@@ -182,7 +184,7 @@ Each record contains a title, status, phase, dependencies, scope, acceptance cri
 
 ### Using xfsq today
 
-Version 0.6.1 supports the following [CLI](cli.md) workflows. The [agent guide](agent-guide.md), [tested cookbook](../skills/xfsq/references/cookbook.md) and [reusable skill](../skills/xfsq/SKILL.md) cover the shipped command. The tables abbreviate absolute output paths relative to the example tree.
+Version 0.6.2 supports the following [CLI](cli.md) workflows. The [agent guide](agent-guide.md), [tested cookbook](../skills/xfsq/references/cookbook.md) and [reusable skill](../skills/xfsq/SKILL.md) cover the shipped command. The tables abbreviate absolute output paths relative to the example tree.
 
 #### Documents, photos and archives
 

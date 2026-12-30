@@ -17,6 +17,20 @@ fn cost(value: &Value) -> usize {
     encoded.len() + json!(encoded).to_string().len()
 }
 
+// Reserve the cursor key and its binding in the per-query budget sent to
+// the worker. Other live cursors may expire during evaluation, so only the
+// supervisor can enforce the aggregate limit when publishing a page.
+fn binding_bytes(workspace: usize, client: usize) -> usize {
+    size_of::<Pending>() + 32 + workspace + client
+}
+
+pub fn worker_limits(mut limits: Limits, workspace: &str, client: &str) -> Limits {
+    limits.retained_bytes = limits
+        .retained_bytes
+        .saturating_sub(binding_bytes(workspace.len(), client.len()));
+    limits
+}
+
 pub fn prepare(report: &Report, limits: Limits) -> Result<Pages, Fault> {
     if report.node_count().is_some_and(|n| n > limits.max_results) {
         return Err(fault("result_limit"));
@@ -34,22 +48,43 @@ fn split(mut result: Value, limits: Limits) -> Result<Pages, Fault> {
         return Ok(VecDeque::from([result.to_string()]));
     };
     let mut pages = VecDeque::new();
+    // Serialized page lengths and occupied slots are a lower bound on
+    // supervisor storage. The first page never enters the cursor store.
+    let mut retained = 0;
+    let mut finish = |page: &Vec<Value>| {
+        let encoded = json!({"type":"nodes","value":page}).to_string();
+        if !pages.is_empty() {
+            retained += encoded.len() + size_of::<String>();
+        }
+        if retained <= limits.retained_bytes {
+            pages.push_back(encoded);
+        }
+        retained > limits.retained_bytes
+    };
     let mut page = Vec::new();
+    let mut overflow = false;
     let mut used = 0;
     for node in nodes.drain(..) {
         let bytes = cost(&node);
         if bytes > budget {
             return Err(fault("response_limit"));
         }
+        // Continue checking individual items after overflow so a later
+        // response_limit retains precedence without building more pages.
+        if overflow {
+            continue;
+        }
         if page.len() == limits.page_size || used + bytes > budget {
-            pages.push_back(json!({"type":"nodes","value":page}).to_string());
+            overflow = finish(&page);
             page.clear();
             used = 0;
         }
         page.push(node);
         used += bytes;
     }
-    pages.push_back(json!({"type":"nodes","value":page}).to_string());
+    if overflow || finish(&page) {
+        return Err(fault("retention_limit"));
+    }
     Ok(pages)
 }
 
@@ -64,10 +99,7 @@ impl Pending {
     fn bytes(&self) -> usize {
         self.pages.iter().map(String::capacity).sum::<usize>()
             + self.pages.capacity() * size_of::<String>()
-            + self.workspace.capacity()
-            + self.client.capacity()
-            + size_of::<Self>()
-            + 32
+            + binding_bytes(self.workspace.capacity(), self.client.capacity())
     }
 }
 
@@ -144,13 +176,45 @@ impl Store {
 mod tests {
     use super::*;
     #[test]
+    fn worker_counts_escaped_continuations_and_queue_slots_only() {
+        let node = json!({"type":"entry","path":"\t\"\\"});
+        let pair = json!({"type":"nodes","value":[node,node]});
+        let page = json!({"type":"nodes","value":[node]});
+        let policy = Limits {
+            page_size: 1,
+            retained_bytes: page.to_string().len()
+                + size_of::<String>()
+                + size_of::<Pending>()
+                + 32
+                + 8,
+            ..Limits::DEFAULT
+        };
+        let mut limits = worker_limits(policy, "data", "null");
+        assert_eq!(split(pair.clone(), limits).unwrap().len(), 2);
+        limits.retained_bytes -= 1;
+        assert_eq!(split(pair, limits).unwrap_err()["code"], "retention_limit");
+        limits = worker_limits(
+            Limits {
+                retained_bytes: 1,
+                ..policy
+            },
+            "data",
+            "null",
+        );
+        assert_eq!(limits.retained_bytes, 0);
+        assert_eq!(split(page, limits).unwrap().len(), 1);
+        assert!(split(json!({"type":"number","value":1}), limits).is_ok());
+    }
+
+    #[test]
     fn oversized_last_item_rejects_the_whole_list() {
         let limits = Limits {
             page_size: 1,
+            retained_bytes: 1,
             response_bytes: 16384,
             ..Limits::DEFAULT
         };
-        let result = json!({"type":"nodes","value":[{"type":"document"},
+        let result = json!({"type":"nodes","value":[{"type":"document"},{"type":"document"},{"type":"document"},
             {"type":"entry","kind":"file","path":"x".repeat(9000),"depth":1}]});
         assert_eq!(split(result, limits).unwrap_err()["code"], "response_limit");
     }

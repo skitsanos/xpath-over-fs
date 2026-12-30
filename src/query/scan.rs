@@ -59,7 +59,10 @@ fn evaluate_with_size(
     while let Some(entry) = scan.pending.pop() {
         if entry.kind == NodeKind::Directory {
             visited += scan.expand(entry, limits, visited, access)?;
-        } else if matches!(plan, Plan::SumSizes | Plan::CountNonempty(_)) {
+        } else if matches!(
+            plan,
+            Plan::SumSizes | Plan::SumFiltered(..) | Plan::CountNonempty(_)
+        ) {
             scan.sizes.push(entry.path);
         } else if let Plan::Exists { negate } = plan {
             // XPath boolean conversion already stops at the first successful
@@ -78,7 +81,9 @@ fn evaluate_with_size(
         return Err(error.into());
     }
     let value = match plan {
-        Plan::SumSizes | Plan::CountNonempty(_) => scan.aggregate(access, read_size)?,
+        Plan::SumSizes | Plan::SumFiltered(..) | Plan::CountNonempty(_) => {
+            scan.aggregate(access, read_size)?
+        }
         Plan::Exists { negate } => QueryValue::Boolean(negate),
         Plan::Count(_) | Plan::CountChildren => QueryValue::Number(scan.count as f64),
         Plan::First | Plan::FirstPerDirectory => QueryValue::Nodes(scan.matches),
@@ -104,17 +109,19 @@ impl Scan<'_> {
                     continue;
                 }
             };
-            if self.plan == Plan::SumSizes {
+            if !matches!(self.plan, Plan::CountNonempty(_)) {
                 sum += size as f64;
             } else {
                 self.count += usize::from(size > 0);
             }
         }
-        Ok(QueryValue::Number(if self.plan == Plan::SumSizes {
-            sum
-        } else {
-            self.count as f64
-        }))
+        Ok(QueryValue::Number(
+            if !matches!(self.plan, Plan::CountNonempty(_)) {
+                sum
+            } else {
+                self.count as f64
+            },
+        ))
     }
 
     fn expand(
@@ -176,6 +183,12 @@ impl Scan<'_> {
             Plan::CountChildren => self.count += 1,
             Plan::Count(test) => self.count += usize::from(self.matches_test(entry, test, errors)),
             Plan::SumSizes => self.queue_file(entry, depth),
+            Plan::SumFiltered(ext, other) => {
+                let hit = extension_matches(&entry.file_name(), ext, other);
+                if self.checked_match(entry, hit, errors) {
+                    self.queue_file(entry, depth);
+                }
+            }
             Plan::CountNonempty(ext) => {
                 if self.matches_test(entry, FileTest::Extension(ext), errors) {
                     self.queue_file(entry, depth);
@@ -214,8 +227,17 @@ impl Scan<'_> {
         let matches = match test {
             FileTest::All => Some(true),
             FileTest::Name(expected) => equals(&entry.file_name(), expected),
-            FileTest::Extension(expected) => extension_matches(&entry.file_name(), expected),
+            FileTest::Extension(expected) => extension_matches(&entry.file_name(), expected, None),
         };
+        self.checked_match(entry, matches, errors)
+    }
+
+    fn checked_match(
+        &mut self,
+        entry: &DirEntry,
+        matches: Option<bool>,
+        errors: &mut ListingErrors<'_>,
+    ) -> bool {
         match matches {
             Some(matched) => matched,
             None => {
@@ -238,10 +260,11 @@ impl Scan<'_> {
 
 // None denotes an encoding error. A missing extension is an empty node set,
 // which compares false even against the empty string.
-fn extension_matches(name: &OsStr, expected: &str) -> Option<bool> {
-    Path::new(name)
-        .extension()
-        .map_or(Some(false), |ext| equals(ext, expected))
+fn extension_matches(name: &OsStr, expected: &str, other: Option<&str>) -> Option<bool> {
+    Path::new(name).extension().map_or(Some(false), |ext| {
+        ext.to_str()
+            .map(|value| value == expected || Some(value) == other)
+    })
 }
 
 fn equals(actual: &OsStr, expected: &str) -> Option<bool> {
@@ -255,10 +278,13 @@ fn encode_only_the_requested_name_component() {
 
     let name = OsStr::from_bytes(b"\xff.rs");
     assert_eq!(equals(name, "f.rs"), None);
-    assert_eq!(extension_matches(name, "rs"), Some(true));
-    assert_eq!(extension_matches(OsStr::from_bytes(b"f.\xff"), "rs"), None);
-    assert_eq!(extension_matches(OsStr::new("f."), ""), Some(true));
-    assert_eq!(extension_matches(OsStr::new(".rs"), ""), Some(false));
+    assert_eq!(extension_matches(name, "rs", None), Some(true));
+    assert_eq!(
+        extension_matches(OsStr::from_bytes(b"f.\xff"), "rs", Some("RS")),
+        None
+    );
+    assert_eq!(extension_matches(OsStr::new("f."), "", None), Some(true));
+    assert_eq!(extension_matches(OsStr::new(".rs"), "", None), Some(false));
 }
 
 #[cfg(test)]
@@ -273,7 +299,11 @@ mod tests {
         fs::write(root.join("a.rs"), [])?;
         fs::create_dir(root.join("later"))?;
         fs::write(root.join("later/b.rs"), [])?;
-        for plan in [Plan::SumSizes, Plan::CountNonempty("rs")] {
+        for plan in [
+            Plan::SumSizes,
+            Plan::SumFiltered("rs", None),
+            Plan::CountNonempty("rs"),
+        ] {
             let mut attempts = 0;
             let mut read = |path: &Path| {
                 attempts += 1;
@@ -315,7 +345,11 @@ mod tests {
         for name in ["denied.rs", "gone.rs", "kept.rs"] {
             fs::write(root.join(name), [])?;
         }
-        for (plan, expected) in [(Plan::SumSizes, 7.0), (Plan::CountNonempty("rs"), 1.0)] {
+        for (plan, expected) in [
+            (Plan::SumSizes, 7.0),
+            (Plan::SumFiltered("rs", Some("RS")), 7.0),
+            (Plan::CountNonempty("rs"), 1.0),
+        ] {
             let access = Access::new(crate::ErrorPolicy::Skip, &[]);
             let read = |path: &Path| {
                 let kind = match path.file_stem().and_then(OsStr::to_str) {
@@ -341,18 +375,20 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         fs::create_dir(root.join("middle"))?;
-        for path in ["z", "middle/file", "a"] {
+        for path in ["z.rs", "middle/file.RS", "a.rs"] {
             fs::write(root.join(path), [])?;
         }
-        let (value, _) = evaluate_with_size(
-            Plan::SumSizes,
-            root,
-            QueryLimits::default(),
-            &Access::default(),
-            |path| Ok(if path.ends_with("a") { 1 << 53 } else { 1 }),
-        )
-        .unwrap();
-        assert_eq!(value, QueryValue::Number((1u64 << 53) as f64));
+        for plan in [Plan::SumSizes, Plan::SumFiltered("rs", Some("RS"))] {
+            let (value, _) = evaluate_with_size(
+                plan,
+                root,
+                QueryLimits::default(),
+                &Access::default(),
+                |path| Ok(if path.ends_with("a.rs") { 1 << 53 } else { 1 }),
+            )
+            .unwrap();
+            assert_eq!(value, QueryValue::Number((1u64 << 53) as f64));
+        }
         Ok(())
     }
 }

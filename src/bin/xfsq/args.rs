@@ -59,7 +59,7 @@ pub fn json_requested(mut args: impl Iterator<Item = OsString>) -> bool {
                 args.next();
             }
             Some("--") => break,
-            Some(s) if s.starts_with('-') => {}
+            _ if arg.as_encoded_bytes().starts_with(b"-") => {}
             _ => break,
         }
     }
@@ -80,6 +80,17 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String
         }
         if !arg.as_encoded_bytes().starts_with(b"-") {
             break arg;
+        }
+        if arg == "--exclude" {
+            exclude(&mut options, args.next())?;
+            continue;
+        }
+        if arg
+            .as_encoded_bytes()
+            .starts_with(EXCLUDE_PREFIX.as_bytes())
+        {
+            exclude(&mut options, inline_name(arg))?;
+            continue;
         }
         let option = arg.to_str().ok_or("invalid option, use -- before ROOT")?;
         match option {
@@ -112,6 +123,34 @@ pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String
     })
 }
 
+const EXCLUDE_PREFIX: &str = "--exclude=";
+
+// The prefix is ASCII, so its byte and wide-unit lengths are identical.
+fn inline_name(arg: OsString) -> Option<OsString> {
+    let start = EXCLUDE_PREFIX.len();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        Some(OsString::from_vec(arg.into_vec().split_off(start)))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let name: Vec<_> = arg.encode_wide().skip(start).collect();
+        Some(OsString::from_wide(&name))
+    }
+    #[cfg(not(any(unix, windows)))]
+    arg.to_str().map(|s| OsString::from(&s[start..]))
+}
+
+fn exclude(options: &mut QueryOptions, value: Option<OsString>) -> Result<(), String> {
+    let excluded = value
+        .filter(|value| Path::new(value).file_name() == Some(value))
+        .ok_or("--exclude requires one entry name without separators")?;
+    options.exclude.push(excluded);
+    Ok(())
+}
+
 fn parse_option(
     option: &str,
     args: &mut impl Iterator<Item = OsString>,
@@ -124,14 +163,6 @@ fn parse_option(
     match name {
         "--max-entries" => set_limit(name, &mut options.limits.max_entries, value()),
         "--max-depth" => set_limit(name, &mut options.limits.max_depth, value()),
-        "--exclude" => {
-            // A path, "." or an empty string could never match an entry name.
-            let excluded = value()
-                .filter(|value| Path::new(value).file_name() == Some(value))
-                .ok_or("--exclude requires one entry name without separators")?;
-            options.exclude.push(excluded);
-            Ok(())
-        }
         _ => Err(format!("unknown option {option:?}")),
     }
 }

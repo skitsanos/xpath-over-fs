@@ -105,3 +105,67 @@ fn unreadable_directories_are_reported_after_the_remaining_results() -> TestResu
     assert_eq!(success(clean_zero), b"0\n");
     Ok(())
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn native_exclusions_work_in_either_form_and_keep_json_framing() -> TestResult {
+    use std::ffi::OsString;
+    #[cfg(unix)]
+    let native = {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(vec![0xff])
+    };
+    #[cfg(windows)]
+    let native = {
+        use std::os::windows::ffi::OsStringExt;
+        OsString::from_wide(&[0xd800])
+    };
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::write(root.join("visible"), [])?;
+    #[cfg(all(unix, not(target_vendor = "apple")))]
+    fs::write(root.join(&native), [])?;
+    let mut inline = OsString::from("--exclude=");
+    inline.push(&native);
+    let json = OsString::from("--json");
+    let separate = OsString::from("--exclude");
+    for flags in [
+        vec![&separate, &native, &json],
+        vec![&inline, &json],
+        vec![&json, &inline],
+    ] {
+        let run = |expr: &std::ffi::OsStr| {
+            xfsq()
+                .args(&flags)
+                .arg("--max-entries=2")
+                .arg(root)
+                .arg(expr)
+                .output()
+        };
+        let data: serde_json::Value =
+            serde_json::from_slice(&success(run("count(//file)".as_ref())?))?;
+        assert_eq!(data["result"]["value"], 1.0);
+        let output = run(&native)?;
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let error: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(error["error"]["code"], "usage");
+    }
+    assert_eq!(
+        success(
+            xfsq()
+                .arg(&inline)
+                .arg(root)
+                .arg("count(//file)")
+                .output()?
+        ),
+        b"1\n"
+    );
+    inline.push("/child");
+    let bad = xfsq().arg(inline).args(["--json", "true()"]).output()?;
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(bad.stdout.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&bad.stderr)?;
+    assert_eq!(error["error"]["code"], "usage");
+    Ok(())
+}

@@ -21,6 +21,12 @@ Plans match complete validated syntax trees. Calls with a different context, ext
 - **File siblings** supports `//file/preceding-sibling::file` and `//file/following-sibling::file`, optionally with a final `[1]`. In each parent the union omits just the last or first file, respectively. Every other file is the immediate file neighbor of some context. Node results use a mark per entry and a document-order walk. An enclosing `count()` needs no marks or intermediate sibling collection. Both relationship plans retain the native tree and support a standalone count.
 - **Size aggregates** support `sum(//file/@size)` and `count(//file[@extension='rs'][@size > 0])` with any literal extension. Discovery queues directories and eligible files. Only after discovery and extension checks succeed does the evaluator request metadata, once per candidate in document order. This preserves first errors and floating-point order. Each hard link contributes separately.
 
+### Extensions in 0.6.2
+
+The [0.6.2 plans](qualification-0.6.2.md) recognize either operand order for literal name or extension equality. Each file step of the sibling forms above can have its own such test. The evaluator checks starting files in document order, then reachable siblings in axis order, stopping each scan at an already checked range. A final directional pass selects the union. With `file[@extension='pdf'][1]` it waits for the nearest qualifying file. The distinct `file[1][@extension='pdf']` form stays on the generic evaluator.
+
+Size sums can select one literal extension or two joined by `or` in a single predicate. The scan queues each matching file once and defers all size reads until traversal succeeds.
+
 The entry budget bounds discovery. It does not bound XPath intermediates, queued path bytes or results. Other sibling expressions can still build quadratic collections. Dense sums retain a path per file to preserve failure order. Peak entry counts include deferred size candidates and exclude temporary listings, attributes and returned values.
 
 ## Measurements

@@ -8,6 +8,17 @@ fn directory_matches_precede_child_discovery() -> TestResult {
     fs::write(root.join("a/b/item"), [])?;
     for (source, expected, reads) in [
         ("boolean(//directory)", true, 0),
+        ("boolean((/)//directory)", true, 0),
+        ("not((/)//directory)", false, 0),
+        (
+            "false() or (/directory)/descendant-or-self::directory",
+            true,
+            0,
+        ),
+        ("boolean((/directory)[1]//directory)", true, 1),
+        ("boolean((/directory)//directory[file])", true, 3),
+        ("boolean((/directory)//directory[1])", true, 3),
+        ("boolean((/directory)[false()]//directory)", false, 0),
         ("not(//directory)", false, 0),
         ("boolean(/descendant::directory[@depth=0])", true, 0),
         ("boolean(/descendant-or-self::directory[@depth=1])", true, 1),
@@ -52,5 +63,23 @@ fn directory_matches_precede_child_discovery() -> TestResult {
             .directory_reads,
         3
     );
+    Ok(())
+}
+
+#[test]
+fn filtered_starts_preserve_order_and_stop_at_first_matching_descendant() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    for path in ["a/miss", "b/hit", "c/hit"] {
+        fs::create_dir_all(root.join(path))?;
+    }
+    for (filter, expected, reads) in [("", true, 4), ("[1]", false, 3), ("[last()]", true, 2)] {
+        let q = CompiledQuery::compile(&format!(
+            "boolean((/directory/directory){filter}//directory[@name='hit'])"
+        ))?;
+        let (value, stats, _) = compare(&q, root, QueryLimits::default())?;
+        assert_eq!(value, QueryValue::Boolean(expected));
+        assert_eq!(stats.directory_reads, reads);
+    }
     Ok(())
 }

@@ -73,6 +73,13 @@ fn siblings(n: usize) {
             measure(root, &case, n, &source);
             let filtered = format!("count(//file[@extension='pdf']/{axis}-sibling::file{filter})");
             measure(root, &format!("filtered-{case}"), n, &filtered);
+            for (label, test) in [
+                ("dense", "@extension='pdf'"),
+                ("sparse", "@name='f0001.pdf'"),
+            ] {
+                let query = format!("count(//file/{axis}-sibling::file[{test}]{filter})");
+                measure(root, &format!("{label}-{case}"), n, &query);
+            }
         }
     }
 }

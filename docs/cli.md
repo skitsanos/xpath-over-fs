@@ -70,7 +70,7 @@ Supply options before `ROOT`. Use `--` before a root starting with a dash, for e
 | `-h`, `--help` | Show usage and exit. |
 | `-V`, `--version` | Show the package version and exit. |
 
-Limits are optional, inclusive, nonnegative decimal integers. Options with a value also accept `--name=VALUE`. A directory listing counts every child, including nonmatches. The synthetic document and attributes cost no entries. Exceeding a limit fails the query. On the [reference tree](reference-tree.md), `--max-depth 3 --max-entries 12` permits `//file`. Reducing either bound by one fails with status 3.
+Limits are optional, inclusive, nonnegative decimal integers. Options with a value also accept `--name=VALUE`. Both `--exclude NAME` and `--exclude=NAME` preserve native filename units, including non-Unicode names. Place `--json` on either side of the exclusion to receive JSON diagnostics. A directory listing counts every child, including nonmatches. The synthetic document and attributes cost no entries. Exceeding a limit fails the query. On the [reference tree](reference-tree.md), `--max-depth 3 --max-entries 12` permits `//file`. Reducing either bound by one fails with status 3.
 
 `--exclude` compares whole filenames of any kind at every depth. It is case-sensitive and has no wildcards, and an empty name or a path is a usage error. The supplied root is always kept. The query cannot see excluded entries, so `//directory[not(*)]` also selects a directory holding nothing else. They are never read and use no entry budget.
 

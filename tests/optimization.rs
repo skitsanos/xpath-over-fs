@@ -12,6 +12,8 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const SHAPES: &[&str] = &[
     "sum(//file/@size)",
+    "sum(//file[@extension='rs']/@size)",
+    "sum(//file['rs'=@extension or @extension='RS']/@size)",
     "count(//file[@extension='rs'][@size > 0])",
     "(//file)[1]",
     "//file[1]",
@@ -328,6 +330,18 @@ fn size_aggregates_count_aliases_and_skip_nonmatching_files() -> TestResult {
     fs::write(root.join("d.RS"), "xy")?;
     for (source, n, reads) in [
         ("sum(//file/@size)", 8.0, 4),
+        ("sum(//file[@extension='rs']/@size)", 6.0, 3),
+        (
+            "sum(//file[@extension='rs' or @extension='rs']/@size)",
+            6.0,
+            3,
+        ),
+        (
+            "sum(//file[@extension='rs' or 'RS'=@extension]/@size)",
+            8.0,
+            4,
+        ),
+        ("sum(//file[@extension='pdf']/@size)", 0.0, 0),
         ("count(//file[@extension='rs'][@size > 0])", 2.0, 3),
     ] {
         let (value, stats, _) = compare(
@@ -337,6 +351,38 @@ fn size_aggregates_count_aliases_and_skip_nonmatching_files() -> TestResult {
         )?;
         assert_eq!(value, QueryValue::Number(n));
         assert_eq!(stats.metadata_reads, reads);
+    }
+    Ok(())
+}
+
+#[test]
+fn filtered_sum_retains_only_candidates_and_skips_missing_extensions() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    for i in 0..128 {
+        fs::write(root.join(format!("plain{i}")), "skipped")?;
+    }
+    fs::write(root.join(".jpg"), "skipped")?;
+    fs::write(root.join("a.jpg"), "xyz")?;
+    #[cfg(unix)]
+    fs::write(root.join("b."), "x")?;
+    let query = CompiledQuery::compile("sum(//file[@extension='jpg' or @extension='']/@size)")?;
+    let (value, stats, _) = compare(&query, root, QueryLimits::default())?;
+    let extra = usize::from(cfg!(unix));
+    assert_eq!(value, QueryValue::Number((3 + extra) as f64));
+    assert_eq!(stats.metadata_reads, 1 + extra);
+    assert_eq!(stats.peak_retained_entries, 2 + extra);
+    for generic in [
+        "sum(//file[@extension!='pdf']/@size)",
+        "sum(//file[@name='a.jpg']/@size)",
+        "sum(//file[@extension='jpg'][1]/@size)",
+    ] {
+        let (_, stats, baseline) = compare(
+            &CompiledQuery::compile(generic)?,
+            root,
+            QueryLimits::default(),
+        )?;
+        assert_eq!(stats, baseline);
     }
     Ok(())
 }
