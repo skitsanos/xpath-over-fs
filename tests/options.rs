@@ -20,6 +20,8 @@ const COMPLETE_WALKS: &[&str] = &[
     "sum(//file/@size)",
     "//file/preceding-sibling::file",
     "count(//file/following-sibling::file)",
+    "//file[@extension='rs']/following-sibling::file[1]",
+    "count(//file[@name='README.md']/preceding-sibling::file)",
     "//file[@extension='rs']/ancestor::directory[file[@name='Cargo.toml']][1]",
     "//file[@extension='rs']",
     "//file[@size != 5]/@size",
@@ -189,6 +191,37 @@ mod denied {
         fn drop(&mut self) {
             let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
         }
+    }
+
+    #[test]
+    fn matching_directory_needs_no_access_but_earlier_subtrees_do() -> TestResult {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::create_dir(root.join("a"))?;
+        fs::create_dir(root.join("b"))?;
+        let Some(denied) = Denied::new(root.join("a")) else {
+            return Ok(());
+        };
+        for source in [
+            "boolean(//directory[@name='a'])",
+            "not(//directory[@name='a'])",
+        ] {
+            let strict = CompiledQuery::compile(source)?.evaluate(root)?;
+            let report = evaluate(root, source, &skip());
+            assert_eq!(report.value, strict);
+            assert!(report.skipped.is_empty());
+        }
+        for source in [
+            "boolean(//directory[@name='b'])",
+            "boolean(//directory[@name='a'][file])",
+        ] {
+            let strict = CompiledQuery::compile(source)?.evaluate(root);
+            assert!(matches!(strict, Err(EvaluationError::Io(e)) if e.path() == denied.0));
+            let report = evaluate(root, source, &skip());
+            assert_eq!(report.skipped.len(), 1);
+            assert_eq!(report.skipped[0].path(), denied.0);
+        }
+        Ok(())
     }
 
     #[test]

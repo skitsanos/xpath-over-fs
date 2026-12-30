@@ -7,6 +7,8 @@ use rmcp::model::{
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
 
+const MAX_ID_BYTES: usize = 128;
+
 pub enum Request<'a> {
     Ignore,
     Cancel(&'a Value),
@@ -49,6 +51,26 @@ fn discover() -> Value {
     )
 }
 
+/// Size the actual replies, including the escaped copy in tool results and LF.
+/// Any accepted ID occupies at most as many bytes as this quoted string.
+pub fn check_discovery(policy: &Policy) -> Result<(), String> {
+    let id = Value::String("x".repeat(MAX_ID_BYTES - 2));
+    let replies = [
+        result(&id, discover()),
+        result(&id, tools::list(policy)),
+        tool_result(&id, Ok(tools::describe(policy))),
+    ];
+    for reply in replies {
+        let required = reply.to_string().len() + 1;
+        if required > policy.limits.response_bytes {
+            return Err(format!(
+                "discovery needs response_bytes of at least {required}, raise the limit or reduce workspace IDs and exclusions"
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn dispatch<'a>(request: &'a Value, policy: &Policy) -> Request<'a> {
     use Request::*;
     let invalid = || Reply(rpc_error(&Value::Null, -32600, "Invalid request"));
@@ -69,7 +91,7 @@ pub fn dispatch<'a>(request: &'a Value, policy: &Policy) -> Request<'a> {
             Ignore
         };
     };
-    if !(id.is_i64() || id.is_string()) || id.to_string().len() > 128 {
+    if !(id.is_i64() || id.is_string()) || id.to_string().len() > MAX_ID_BYTES {
         return invalid();
     }
     let bad_params = || Reply(rpc_error(id, -32602, "Invalid params"));

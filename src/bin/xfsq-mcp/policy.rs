@@ -71,6 +71,9 @@ impl Limits {
             .split_once('=')
             .and_then(|(key, value)| Some((key, value.parse::<u64>().ok()?)))
             .ok_or(LIMIT_USAGE)?;
+        if !identifier(key) {
+            return Err(LIMIT_USAGE.into());
+        }
         let range = Self::range(key).ok_or_else(|| format!("unknown limit {key:?}"))?;
         if !range.contains(&value) {
             let (min, max) = range.into_inner();
@@ -85,6 +88,25 @@ impl Limits {
 
 const LIMIT_USAGE: &str = "--limit needs NAME=NUMBER";
 const EXCLUDE_USAGE: &str = "--exclude needs one entry name without separators";
+
+// Only echo short identifiers. A malformed argument can contain a host path.
+fn identifier(text: &str) -> bool {
+    (1..=64).contains(&text.len())
+        && text
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+fn unknown_option(flag: &str) -> String {
+    let name = flag.split_once('=').map_or(flag, |(key, _)| key);
+    match name {
+        "--workspace" => "use --workspace ID FOLDER as separate arguments".into(),
+        "--exclude" => "use --exclude NAME as separate arguments".into(),
+        "--limit" => "use --limit NAME=NUMBER as separate arguments".into(),
+        _ if identifier(name) => format!("unknown option {name:?}"),
+        _ => "invalid option, use --help for supported options".into(),
+    }
+}
 
 fn help() -> String {
     let mut text = String::from(
@@ -243,7 +265,7 @@ impl Policy {
                     return Ok(Startup::Print(version.into()));
                 }
                 Some(flag) if flag.starts_with('-') => {
-                    return Err(format!("unknown option {flag:?}"));
+                    return Err(unknown_option(flag));
                 }
                 // Probably a folder, so do not repeat it.
                 _ => return Err("expected an option such as --workspace".into()),
@@ -252,20 +274,19 @@ impl Policy {
         if policy.roots.is_empty() {
             return Err("no workspace given, add --workspace ID FOLDER".into());
         }
+        crate::protocol::check_discovery(&policy)?;
         Ok(Startup::Serve(policy))
     }
 
     fn bind(&mut self, name: OsString, path: PathBuf) -> Result<(), String> {
-        let valid = |name: &String| {
-            (1..=64).contains(&name.len())
-                && name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        };
         let number = self.roots.len() + 1;
-        let name = name.into_string().ok().filter(valid).ok_or_else(|| {
-            format!("workspace {number}: use 1 to 64 ASCII letters, digits, - or _ for the ID")
-        })?;
+        let name = name
+            .into_string()
+            .ok()
+            .filter(|s| identifier(s))
+            .ok_or_else(|| {
+                format!("workspace {number}: use 1 to 64 ASCII letters, digits, - or _ for the ID")
+            })?;
         if self.roots.contains_key(&name) {
             return Err(format!("workspace {name:?}: ID used twice"));
         }

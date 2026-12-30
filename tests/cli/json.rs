@@ -342,6 +342,36 @@ fn failed_stdout_write_reports_one_diagnostic() -> TestResult {
 }
 
 #[test]
+#[cfg(unix)]
+fn denied_root_listing_is_fatal_only_when_requested() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fs::write(root.join("item"), [])?;
+    fs::set_permissions(root, fs::Permissions::from_mode(0o000))?;
+    let control = fs::read_dir(root);
+    let outputs = [&["--json"][..], &["--json", "--strict"]].map(|args| {
+        (
+            query(root, "count(/directory)", args),
+            query(root, "count(//file)", args),
+        )
+    });
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
+    let Err(denial) = control else {
+        eprintln!("Privileged runner bypassed mode 000 on the query root");
+        return Ok(());
+    };
+    assert_eq!(denial.kind(), std::io::ErrorKind::PermissionDenied);
+    for (root_only, recursive) in outputs {
+        assert_eq!(decode(root_only, 0, "ok")["result"]["value"], 1.0);
+        let diagnostic = error(recursive, 1, "io");
+        assert_eq!(diagnostic["operation"], "read directory");
+        assert_eq!(diagnostic["path"], ".");
+    }
+    Ok(())
+}
+
+#[test]
 fn documented_responses_validate_against_the_published_schema() {
     for doc in [
         include_str!("../../docs/json.md"),

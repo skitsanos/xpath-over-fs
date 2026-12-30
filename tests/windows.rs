@@ -143,7 +143,29 @@ fn denied_directory_is_skipped_and_reported_unless_strict() -> TestResult {
     let (skipping, strict) = (xfsq(&[]), xfsq(&["--strict"]));
     let partial_json = xfsq(&["--json"]);
     let strict_json = xfsq(&["--json", "--strict"]);
+    let denied_root = [&["--json"][..], &["--json", "--strict"]].map(|args| {
+        ["count(/directory)", "count(//file)"].map(|expr| {
+            Command::new(env!("CARGO_BIN_EXE_xfsq"))
+                .args(args)
+                .arg(&denied)
+                .arg(expr)
+                .output()
+        })
+    });
     icacls(["/remove:d", "*S-1-1-0"])?;
+
+    for [root_only, recursive] in denied_root {
+        let (root_only, recursive) = (root_only?, recursive?);
+        assert!(root_only.status.success() && root_only.stderr.is_empty());
+        let value: serde_json::Value = serde_json::from_slice(&root_only.stdout)?;
+        assert_eq!(value["result"]["value"], 1.0);
+        assert_eq!(recursive.status.code(), Some(1));
+        assert!(recursive.stdout.is_empty());
+        let failure: serde_json::Value = serde_json::from_slice(&recursive.stderr)?;
+        assert_eq!(failure["status"], "error");
+        assert_eq!(failure["error"]["operation"], "read directory");
+        assert_eq!(failure["error"]["path"], ".");
+    }
 
     let partial = partial_json?;
     let fatal = strict_json?;

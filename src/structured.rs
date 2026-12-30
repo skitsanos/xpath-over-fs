@@ -51,6 +51,15 @@ pub fn evaluate(
 }
 
 impl Report {
+    /// Number of nodes in the completed result, or `None` for a scalar.
+    /// Consumers can reject oversized collections before serializing them.
+    pub fn node_count(&self) -> Option<usize> {
+        match &self.value {
+            QueryValue::Nodes(nodes) => Some(nodes.len()),
+            _ => None,
+        }
+    }
+
     /// Borrow the typed result without constructing a second tree of JSON values.
     pub fn result(&self) -> impl Serialize + '_ {
         match &self.value {

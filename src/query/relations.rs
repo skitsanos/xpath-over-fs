@@ -10,6 +10,8 @@ use xpath_eval::{Axis, Expr, NodeTest, PathExpr, PrimaryExpr, Step};
 enum Relation<'a> {
     Siblings {
         preceding: bool,
+        adjacent: bool,
+        origins: FileTest<'a>,
     },
     Nearest {
         extension: &'a str,
@@ -43,13 +45,14 @@ pub(super) fn select(expr: &Expr) -> Option<Selection<'_>> {
     {
         return None;
     }
-    let relation = if files.predicates.is_empty()
-        && matches!(last.axis, Axis::PrecedingSibling | Axis::FollowingSibling)
+    let relation = if matches!(last.axis, Axis::PrecedingSibling | Axis::FollowingSibling)
         && named(last, last.axis, "file")
         && (last.predicates.is_empty() || first(&last.predicates))
     {
         Relation::Siblings {
             preceding: last.axis == Axis::PrecedingSibling,
+            adjacent: first(&last.predicates),
+            origins: file_test(&files.predicates)?,
         }
     } else {
         nearest(files, last)?
@@ -93,7 +96,11 @@ impl Selection<'_> {
     ) -> Result<QueryValue, EvaluationError> {
         discover(tree, limits)?;
         match self.relation {
-            Relation::Siblings { preceding } => Ok(siblings(tree, preceding, self.count)?),
+            Relation::Siblings {
+                preceding,
+                adjacent,
+                origins,
+            } => Ok(siblings(tree, preceding, adjacent, origins, self.count)?),
             Relation::Nearest {
                 extension,
                 manifest,
@@ -122,9 +129,32 @@ fn discover(tree: &NativeTree, limits: QueryLimits) -> Result<(), EvaluationErro
     Ok(())
 }
 
-// Within each file group the union excludes just one endpoint. The same
-// holds for [1] because every other file has an adjacent file on that axis.
-fn siblings(tree: &NativeTree, preceding: bool, count_only: bool) -> Result<QueryValue, TreeError> {
+// Test origins in document order before scanning any sibling groups backwards.
+// In particular, a nested encoding failure can precede one in a root-level file.
+fn matching_files(tree: &NativeTree, test: FileTest<'_>) -> Result<Option<Vec<bool>>, TreeError> {
+    let (name, expected) = match test {
+        FileTest::All => return Ok(None),
+        FileTest::Name(value) => ("name", value),
+        FileTest::Extension(value) => ("extension", value),
+    };
+    let mut matched = vec![false; tree.entry_count() + 1];
+    for node in tree.root().preorder() {
+        let file = node?;
+        if file.kind() == NodeKind::File {
+            matched[file.index()] = file.attribute(name)?.is_some_and(|a| a.value() == expected);
+        }
+    }
+    Ok(Some(matched))
+}
+
+fn siblings(
+    tree: &NativeTree,
+    preceding: bool,
+    adjacent: bool,
+    origins: FileTest<'_>,
+    count_only: bool,
+) -> Result<QueryValue, TreeError> {
+    let matched = matching_files(tree, origins)?;
     let mut count = 0usize;
     let mut selected = if count_only {
         Vec::new()
@@ -136,17 +166,23 @@ fn siblings(tree: &NativeTree, preceding: bool, count_only: bool) -> Result<Quer
         if dir.kind() != NodeKind::Directory {
             continue;
         }
-        let mut files = dir.children()?.filter(|n| n.kind() == NodeKind::File);
-        if preceding {
-            files.next_back();
-        } else {
-            files.next();
-        }
-        for file in files {
-            count += 1;
-            if !count_only {
-                selected[file.index()] = true;
+        // Walk from the origin towards its siblings. A match selects every
+        // later file in that direction, or only the very next file for [1].
+        let files = dir.children()?.filter(|n| n.kind() == NodeKind::File);
+        let mut active = false;
+        let visit = |file: Node<'_>| {
+            if active {
+                count += 1;
+                if !count_only {
+                    selected[file.index()] = true;
+                }
             }
+            active = (active && !adjacent) || matched.as_ref().is_none_or(|m| m[file.index()]);
+        };
+        if preceding {
+            files.rev().for_each(visit);
+        } else {
+            files.for_each(visit);
         }
     }
     if count_only {
@@ -263,6 +299,8 @@ fn contextual_relationships_fall_back() {
     for source in [
         "//file/preceding-sibling::file[2]",
         "//file[1]/following-sibling::file",
+        "//file[@extension='pdf'][1]/preceding-sibling::file",
+        "//file[@name='x']/following-sibling::file[@name='a']",
         "//file/following-sibling::*",
         "//file[@extension='rs']/ancestor::directory[1][file[@name='Cargo.toml']]",
         "//file[@extension='rs']/ancestor::directory[file[1][@name='Cargo.toml']][1]",

@@ -106,7 +106,7 @@ fn serve(policy: Policy) -> io::Result<()> {
                             eprintln!("{}", data.metrics)
                         }
                         let (workspace, client) = (query.workspace.clone(), query.client.clone());
-                        store.first(workspace, client, data.pages, &policy)
+                        store.first(workspace, client, data.pages?, &policy)
                     })
                 };
                 send(tool_result(&query.id, answer), &policy)?;

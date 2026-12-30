@@ -4,6 +4,7 @@ use crate::{Fault, fault};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
+use xpath_over_fs::structured::Report;
 
 pub type Pages = VecDeque<String>;
 
@@ -16,7 +17,15 @@ fn cost(value: &Value) -> usize {
     encoded.len() + json!(encoded).to_string().len()
 }
 
-pub fn prepare(mut result: Value, limits: Limits) -> Result<Pages, Fault> {
+pub fn prepare(report: &Report, limits: Limits) -> Result<Pages, Fault> {
+    if report.node_count().is_some_and(|n| n > limits.max_results) {
+        return Err(fault("result_limit"));
+    }
+    let result = serde_json::to_value(report.result()).map_err(|_| fault("worker"))?;
+    split(result, limits)
+}
+
+fn split(mut result: Value, limits: Limits) -> Result<Pages, Fault> {
     let budget = limits.response_bytes - OVERHEAD;
     let Some(nodes) = result["value"].as_array_mut() else {
         if cost(&result) > budget {
@@ -24,9 +33,6 @@ pub fn prepare(mut result: Value, limits: Limits) -> Result<Pages, Fault> {
         }
         return Ok(VecDeque::from([result.to_string()]));
     };
-    if nodes.len() > limits.max_results {
-        return Err(fault("result_limit"));
-    }
     let mut pages = VecDeque::new();
     let mut page = Vec::new();
     let mut used = 0;
@@ -146,9 +152,6 @@ mod tests {
         };
         let result = json!({"type":"nodes","value":[{"type":"document"},
             {"type":"entry","kind":"file","path":"x".repeat(9000),"depth":1}]});
-        assert_eq!(
-            prepare(result, limits).unwrap_err()["code"],
-            "response_limit"
-        );
+        assert_eq!(split(result, limits).unwrap_err()["code"], "response_limit");
     }
 }

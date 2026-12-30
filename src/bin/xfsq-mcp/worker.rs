@@ -24,7 +24,7 @@ struct Job {
 
 #[derive(Serialize, Deserialize)]
 pub struct Answer {
-    pub pages: Pages,
+    pub pages: Result<Pages, Fault>,
     pub metrics: Value,
 }
 
@@ -46,10 +46,16 @@ fn execute(job: Job, root: &Path) -> Result<Answer, Fault> {
         ..Default::default()
     };
     let report = structured::evaluate(&query, root, &options).map_err(|e| json!(e))?;
-    let result = serde_json::to_value(report.result()).map_err(|_| fault("worker"))?;
-    let pages = pages::prepare(result, limits)?;
-    let metrics = json!({"directory_reads":report.stats.directory_reads,"metadata_reads":report.stats.metadata_reads,
-        "peak_entries":report.stats.peak_retained_entries,"worker_peak_heap":ALLOCATOR.max_allocated()});
+    let evaluation_peak = ALLOCATOR.max_allocated();
+    let pages = pages::prepare(&report, limits);
+    let worker_peak = ALLOCATOR.max_allocated();
+    let metrics = json!({
+        "directory_reads": report.stats.directory_reads,
+        "metadata_reads": report.stats.metadata_reads,
+        "peak_entries": report.stats.peak_retained_entries,
+        "evaluation_peak_heap": evaluation_peak,
+        "worker_peak_heap": worker_peak
+    });
     Ok(Answer { pages, metrics })
 }
 

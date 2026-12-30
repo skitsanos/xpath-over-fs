@@ -122,3 +122,71 @@ fn sibling_unions_skip_only_the_endpoint_in_each_parent() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn filtered_origins_select_unfiltered_neighbors_in_document_order() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    fs::create_dir(root.join("c"))?;
+    for name in [
+        "a", "b.pdf", "c/a.pdf", "c/b", "c/d.txt", "c/e.pdf", "d.txt", "e", "f.pdf", "g.pdf",
+        "i.txt",
+    ] {
+        fs::write(root.join(name), [])?;
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("a", root.join("h"))?;
+    for axis in ["preceding", "following"] {
+        for suffix in ["", "[1]"] {
+            for test in ["@extension='pdf'", "@name='b.pdf'", "@name='none'"] {
+                let path = format!("//file[{test}]/{axis}-sibling::file{suffix}");
+                for expr in [&path, &format!("count({path})")] {
+                    boundaries(expr, root, 13 + usize::from(cfg!(unix)))?;
+                }
+            }
+        }
+    }
+    let source = "//file[@extension='pdf']/following-sibling::file[1]";
+    let QueryValue::Nodes(nodes) = CompiledQuery::compile(source)?.evaluate(root)? else {
+        panic!("expected nodes")
+    };
+    let paths = nodes
+        .iter()
+        .map(|node| match node {
+            ResultNode::Entry(e) => e.path.clone(),
+            _ => panic!("expected entry"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        paths,
+        ["c/b", "d.txt", "g.pdf", "i.txt"].map(|p| root.join(p))
+    );
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn filtered_sibling_errors_follow_discovery_then_document_order() -> TestResult {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fs::create_dir(root.join("a"))?;
+    let first = root.join(OsStr::from_bytes(b"a/x.\xff"));
+    fs::write(&first, [])?;
+    fs::write(root.join(OsStr::from_bytes(b"z.\xfe")), [])?;
+    for axis in ["preceding", "following"] {
+        let q = CompiledQuery::compile(&format!("//file[@extension='pdf']/{axis}-sibling::file"))?;
+        assert!(
+            matches!(compare(&q,root,QueryLimits::default()), Err(EvaluationError::Encoding(e)) if e.path() == first)
+        );
+        let limited = QueryLimits {
+            max_depth: Some(1),
+            max_entries: None,
+        };
+        assert!(matches!(
+            compare(&q, root, limited),
+            Err(EvaluationError::DepthLimit { .. })
+        ));
+    }
+    Ok(())
+}

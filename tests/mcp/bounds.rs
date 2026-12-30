@@ -3,6 +3,83 @@ use super::*;
 const SLOW: &str = "//file[following-sibling::file[@name='no-match']]";
 
 #[test]
+fn result_cap_precedes_conversion_and_advances_queue() -> TestResult {
+    let fixture = Reference::new()?;
+    let root = &fixture.root;
+    let mut c = Client::new(root, &["max_results=2", "page_size=1"]);
+    assert_eq!(c.query("//other")["result"]["value"], json!([]));
+    assert_eq!(c.query("count(//file)")["result"]["value"], 7.0);
+    let first = c.query("/directory/file/@name");
+    assert_eq!(first["complete"], false);
+    let last = c.call("fs_query", json!({"cursor":first["cursor"]}));
+    assert_eq!(last["complete"], true);
+    let call = |id, xpath| {
+        frame(
+            id,
+            "tools/call",
+            json!({
+                "name":"fs_query","arguments":{"workspace":"data","xpath":xpath}
+            }),
+        )
+    };
+    c.send(call(1, "//file/@name"));
+    c.send(call(2, "true()"));
+    let refused = c.read();
+    assert_eq!(refused["id"], 1);
+    let data = &refused["result"]["structuredContent"];
+    assert_eq!(data["error"]["code"], "result_limit");
+    assert!(data.get("cursor").is_none() && data.get("result").is_none());
+    let next = c.read();
+    assert_eq!(next["id"], 2);
+    assert_eq!(next["result"]["structuredContent"]["result"]["value"], true);
+    let args = json!({"workspace":"data","xpath":"//file","max_entries":11});
+    assert_eq!(c.call("fs_query", args)["error"]["code"], "entry_limit");
+    Ok(())
+}
+
+#[test]
+fn refused_projection_avoids_a_second_json_tree() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    for i in 0..512 {
+        fs::write(temp.path().join(format!("f{i}.txt")), [])?;
+    }
+    let mut c = Client::with_args(temp.path(), &["--metrics", "--limit", "max_results=1"]);
+    for source in ["//file", "//file/@name"] {
+        assert_eq!(c.query(source)["error"]["code"], "result_limit");
+    }
+    // Close first so a missing metric fails the test instead of blocking it.
+    c.child.stdin.take();
+    c.child.wait()?;
+    let mut metrics = BufReader::new(c.child.stderr.as_mut().unwrap());
+    for _ in 0..2 {
+        let mut line = String::new();
+        metrics.read_line(&mut line)?;
+        let stats: Value = serde_json::from_str(&line)?;
+        let peak = stats["evaluation_peak_heap"].as_u64().unwrap();
+        // Allow a small, fixed diagnostic, independent of the number of nodes.
+        assert!(stats["worker_peak_heap"].as_u64().unwrap() <= peak + 4096);
+    }
+    Ok(())
+}
+
+#[test]
+fn filtered_sibling_counts_fit_a_small_worker() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    for i in 0..1024 {
+        fs::write(temp.path().join(format!("f{i}.pdf")), [])?;
+    }
+    let mut c = Client::new(temp.path(), &["worker_bytes=8388608"]);
+    for axis in ["preceding", "following"] {
+        for suffix in ["", "[1]"] {
+            let expr = format!("count(//file[@extension='pdf']/{axis}-sibling::file{suffix})");
+            let answer = c.query(&expr);
+            assert_eq!(answer["result"]["value"], 1023.0, "{expr}: {answer}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn discovery_and_retention_limits() -> TestResult {
     let fixture = Reference::new()?;
     let root = &fixture.root;

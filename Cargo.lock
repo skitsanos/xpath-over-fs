@@ -1311,7 +1311,7 @@ checksum = "82071f982dc57ea3755f450ac9db82add049233d3bbde11ea9a851955f204cce"
 
 [[package]]
 name = "xpath-over-fs"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "cap",
  "file-id",

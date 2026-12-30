@@ -64,13 +64,15 @@ fn siblings(n: usize) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     for i in 0..n {
-        fs::write(root.join(format!("f{i:04}")), []).unwrap();
+        fs::write(root.join(format!("f{i:04}.pdf")), []).unwrap();
     }
     for axis in ["preceding", "following"] {
         for filter in ["", "[1]"] {
             let case = format!("{axis}{filter}");
             let source = format!("count(//file/{axis}-sibling::file{filter})");
             measure(root, &case, n, &source);
+            let filtered = format!("count(//file[@extension='pdf']/{axis}-sibling::file{filter})");
+            measure(root, &format!("filtered-{case}"), n, &filtered);
         }
     }
 }

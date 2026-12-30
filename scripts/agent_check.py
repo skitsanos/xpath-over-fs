@@ -42,7 +42,7 @@ def recipes(base):
                 continue
             command, expected = line.split(" | ")[1:3]
             args = shlex.split(command.strip("`"))[1:]
-            run = subprocess.run([CLI, *args], cwd=cwd, capture_output=True, timeout=15)
+            run = subprocess.run([CLI, *args], cwd=cwd, capture_output=True, timeout=15, check=False)
             status = 0 if expected.startswith("`") else int(expected)
             assert run.returncode == status and bool(run.stderr) == bool(status), command
             rows.append((cwd, args, status))
@@ -69,13 +69,20 @@ async def call(client, name, args, *, error=False):
 
 
 async def query(client, workspace, xpath):
-    page = await call(client, "fs_query", dict(workspace=workspace, xpath=xpath, page_size=2))
+    page = await call(client, "fs_query", {"workspace": workspace, "xpath": xpath, "page_size": 2})
     result = page["result"]
     while not page["complete"]:
         page = await call(client, "fs_query", {"cursor": page["cursor"]})
         result["value"].extend(page["result"]["value"])
     assert "cursor" not in page
     return result
+
+
+async def cli_result(*args, cwd=None):
+    raw = await asyncio.to_thread(
+        subprocess.check_output, [CLI, "--json", *args], cwd=cwd, timeout=15
+    )
+    return json.loads(raw)["result"]
 
 
 async def check_cookbook(client, rows):
@@ -98,8 +105,23 @@ async def check_cookbook(client, rows):
             continue
         reply = await call(client, "fs_query", request)
         json_args = [arg for arg in args if arg != "--null"]
-        expected = subprocess.check_output([CLI, "--json", *json_args], cwd=cwd)
-        assert reply["complete"] and reply["result"] == json.loads(expected)["result"], args
+        expected = await cli_result(*json_args, cwd=cwd)
+        assert reply["complete"] and reply["result"] == expected, args
+
+
+async def check_numbers(client, root):
+    # Test the installed binaries. Dev dependencies can change Cargo feature selection.
+    cases = {
+        "1 div 11": 1 / 11, "1 div 53": 1 / 53, "-1 div 65": -1 / 65,
+        "0.49999999999999994": 0.49999999999999994,
+        "0.5000000000000001": 0.5000000000000001,
+        "9007199254740991": 9007199254740991, "-0": "-0",
+        "0 div 0": "NaN", "1 div 0": "Infinity", "-1 div 0": "-Infinity",
+    }
+    for expr, expected in cases.items():
+        cli = await cli_result("--strict", "--", root, expr)
+        server = await query(client, "data", expr)
+        assert cli == server == {"type": "number", "value": expected}, (expr, cli, server)
 
 
 async def verify(base):
@@ -109,7 +131,7 @@ async def verify(base):
         "--workspace", "inbox", str(base / "-inbox"),
         "--workspace", "src", str(base / "data/src"),
     ])
-    cookbook = recipes(base)
+    cookbook = await asyncio.to_thread(recipes, base)
     async with mcp.Client(server, read_timeout_seconds=15) as client:
         assert str(client.protocol_version) == "2026-07-28"
         tools = await client.list_tools()
@@ -120,9 +142,10 @@ async def verify(base):
         await call(client, "fs_query", {"workspace": "missing", "xpath": "/"}, error=True)
         await call(client, "fs_query", {"workspace": "data", "xpath": "x"*8193}, error=True)
         await call(client, "fs_query", {"workspace": "data", "xpath": "//file", "max_entries": 11}, error=True)
-        for expr in reference() + ["-0", "0 div 0", "1 div 0", "/ | //file | //file/@size"]:
-            raw = subprocess.check_output([CLI, "--json", "--strict", "--", base / "data", expr])
-            assert await query(client, "data", expr) == json.loads(raw)["result"], expr
+        await check_numbers(client, base / "data")
+        for expr in reference() + ["/ | //file | //file/@size"]:
+            expected = await cli_result("--strict", "--", base / "data", expr)
+            assert await query(client, "data", expr) == expected, expr
         await check_cookbook(client, cookbook)
         # Agents often ask several questions at once. Each must get its own answer.
         together = [(ws, xpath) for ws in ("data", "collection") for xpath in ("count(//file)", "//file", "'x'")]
@@ -137,7 +160,7 @@ async def verify(base):
         assert (await query(client, "data", "sum(//file/@size)"))["value"] == 5
         print("PASS", client.server_info, "protocol", client.protocol_version,
               "Python MCP", importlib.metadata.version("mcp"),
-              "24 CLI recipes, 41 reference expressions, mixed nodes, special numbers and error recovery")
+              "24 CLI recipes, 41 reference expressions, mixed nodes, exact numbers and error recovery")
 
 
 if __name__ == "__main__":

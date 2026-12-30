@@ -129,7 +129,11 @@ A skipped directory has no children and a skipped attribute is absent. If a list
 
 Counts and sums cover what could be read. Queries that test for absence can select a skipped entry. For example, `//directory[not(*)]` selects an unreadable directory. Use `--strict` when a partial answer would mislead. It stops at the first problem, including a deleted entry, and prints no results.
 
-An unreadable root always fails, as do exceeded limits and XPath evaluation errors.
+The CLI must establish that the root exists and is a directory. Missing roots, files supplied as roots and failures to read the root's required metadata are fatal under both policies. Exceeded limits and XPath evaluation errors are also fatal.
+
+A successful `true()`, `/directory/@name` or `count(/directory)` does not prove that the root can be listed. These expressions need no children. If listing the same root is denied, `count(//file)` fails even without `--strict`. With `--json`, expect exit 1, empty stdout and an `io` diagnostic on stderr with operation `read directory` and path `.`.
+
+An existence test can stop at a directory before reading its children. For example, `boolean(//directory[@name='reports'])` can establish that a folder exists without listing it. Testing for a PDF inside it requires the listing. Earlier subtrees may still require access.
 
 ## Exit status
 

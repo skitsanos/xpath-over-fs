@@ -72,7 +72,7 @@ For example, an unreadable folder can match `//directory[not(*)]` because the de
 
 ## Use the skill
 
-[Install the CLI](cli.md#quick-start) from a trusted checkout. The examples target `xfsq` 0.6.0. To reuse the skill in Codex, copy the entire `skills/xfsq` folder into your skills directory as `$CODEX_HOME/skills/xfsq` (default `~/.codex/skills/xfsq`). Keep `references/` alongside `SKILL.md`. The skill expects `xfsq` on PATH. Try “Use $xfsq to find the folders in my collection that directly contain a file ending in .pdf.”
+[Install the CLI](cli.md#quick-start) from a trusted checkout. The examples target `xfsq` 0.6.1. To reuse the skill in Codex, copy the entire `skills/xfsq` folder into your skills directory as `$CODEX_HOME/skills/xfsq` (default `~/.codex/skills/xfsq`). Keep `references/` alongside `SKILL.md`. The skill expects `xfsq` on PATH. Try “Use $xfsq to find the folders in my collection that directly contain a file ending in .pdf.”
 
 ## Choosing a tool
 

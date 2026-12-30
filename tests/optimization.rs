@@ -313,6 +313,8 @@ fn traversal_errors_precede_encoding_errors_in_document_order() -> TestResult {
     Ok(())
 }
 
+#[path = "optimization/existence.rs"]
+mod existence;
 #[path = "optimization/relations.rs"]
 mod relations;
 

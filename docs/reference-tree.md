@@ -95,6 +95,8 @@ Count directory enumerations and explicit size requests at the adapter boundary 
 | `//file[@extension='rs'][@size > 0]` | All 5 | 4, visits 5, 6, 8, 12 |
 | `//file[@extension='rs'][@size > 1048576]` | All 5 | 4, the same visits |
 | `sum(//file/@size)` | All 5 | 7, one per file |
+| `boolean(//directory)` or `not(//directory)` | None, the supplied directory matches at depth 0 | 0 |
+| `boolean(//directory[@name='src'])` | Only the supplied directory | 0 |
 | `//file[1]` or `(//file)[1]` | All 5 | 0 |
 | `//file[not(ancestor::directory[@name='vendor'])]` | All 5, including both vendor directories | 0 |
 

@@ -22,9 +22,9 @@ The second command waits for a client on stdin. Run `xfsq-mcp --help` for the op
 
 ## Compatibility
 
-Version 0.6.0 supports [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) only. Tested with Python `mcp==2.4.1` using [the installed binaries](../scripts/agent_check.py). Clients requiring the legacy `initialize` handshake cannot use this server. Version 0.6.0 introduced `--exclude`, `--help`, waiting queries and limits above the defaults. The [CLI skill](../skills/xfsq/SKILL.md) works independently.
+Version 0.6.1 supports [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) only. Tested with Python `mcp==2.4.1` using [the installed binaries](../scripts/agent_check.py). Clients requiring the legacy `initialize` handshake cannot use this server. Version 0.6.0 introduced `--exclude`, `--help`, waiting queries and limits above the defaults. The [CLI skill](../skills/xfsq/SKILL.md) works independently.
 
-The optional Rust SDK `rmcp` 3.17.1 supplies protocol models, metadata parsing, discovery and structured tool results. The adapter owns [stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) framing to bound reads before parsing and to control the lifetime of each evaluation. Send one UTF-8 JSON-RPC 2.0 message per line. Supply the version, client info and capabilities under `params._meta` on each request. Use unique signed integer or string IDs up to 128 serialized bytes. Stdout carries only protocol messages. Keep draining stdout. Optional `--metrics` writes query counters to stderr.
+The optional Rust SDK `rmcp` 3.17.1 supplies protocol models, metadata parsing, discovery and structured tool results. The adapter owns [stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) framing to bound reads before parsing and to control the lifetime of each evaluation. Send one UTF-8 JSON-RPC 2.0 message per line. Supply the version, client info and capabilities under `params._meta` on each request. Use unique signed integer or string IDs up to 128 serialized bytes. Stdout carries only protocol messages. Keep draining stdout. Optional `--metrics` writes query counters to stderr after evaluation, including when page preparation refuses a result. `evaluation_peak_heap` measures peak worker allocation through evaluation. `worker_peak_heap` includes page preparation. Both are in bytes.
 
 Use `server/discover`, `ping` and `tools/list` for discovery and health checks. The [three tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) advertise input and output schemas and read-only hints. Call a known query directly. For unfamiliar expressions, first use the following tools.
 
@@ -92,6 +92,8 @@ xfsq-mcp --workspace projects /srv/data --exclude node_modules --exclude .git --
 
 ## Budgets
 
+At startup the server checks that discovery, tool listing and the complete `fs_describe` reply fit `response_bytes` with the longest allowed request ID. JSON escaping, the text copy and the final newline all count. If startup reports insufficient space, raise `response_bytes` or shorten workspace IDs and exclusions. Supply option values as separate arguments, for example `--workspace reports /srv/reports`.
+
 The host sets each limit with `--limit NAME=N`. Three can go above their defaults for large folders. The rest can only be lowered. Minimum is one except where indicated. Callers may only reduce depth and entry budgets (both allow zero) and page size.
 
 | Name | Default | Unit or meaning |
@@ -115,7 +117,7 @@ Raise the three together. On Apple Silicon, `count(//file)` over one million fil
 
 A fresh query runs the library in an isolated child of the same executable. The heap budget covers intermediate evaluator allocations. It excludes stacks, process overhead and the supervisor. Apply host limits for a whole-process memory ceiling. A supervisor deadline and worker watchdog bound execution. [Cancel](https://modelcontextprotocol.io/specification/2026-07-28/basic/utilities/cancellation) an active or waiting request with `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`. The supervisor kills and reaps the worker or drops the waiting query without replying to the cancelled request. Simultaneous queries run one at a time in arrival order, each with its own full deadline. Close stdin for shutdown.
 
-Only a successful strict evaluation can produce pages. The worker checks every item before returning anything, allowing for both typed and escaped copies and 1 KiB of framing. The supervisor checks the final encoded line. Append pages in order until `complete=true`. Single-use random cursors bind the remaining pages to the original client, workspace, query and process policy. Continuations check authorization in memory and never rescan. Empty sets, scalars and final pages have no cursor. Discard incomplete answers on failure.
+Only a successful strict evaluation can produce pages. The worker checks the completed node count against `max_results` before converting the result to JSON. Evaluation itself can still exhaust the heap first. The worker checks every item before returning anything, allowing for both typed and escaped copies and 1 KiB of framing. The supervisor checks the final encoded line. Append pages in order until `complete=true`. Single-use random cursors bind the remaining pages to the original client, workspace, query and process policy. Continuations check authorization in memory and never rescan. Empty sets, scalars and final pages have no cursor. Discard incomplete answers on failure.
 
 ## Diagnosing failures
 
