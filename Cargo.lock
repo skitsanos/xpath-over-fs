@@ -1305,9 +1305,9 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 
 [[package]]
 name = "xpath-eval"
-version = "0.4.1"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82071f982dc57ea3755f450ac9db82add049233d3bbde11ea9a851955f204cce"
+checksum = "23e70a4250341c9434e9887e2a6148b92d43a6f0f35a39fb6a0972699e0e741e"
 
 [[package]]
 name = "xpath-over-fs"
